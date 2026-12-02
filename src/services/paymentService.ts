@@ -340,7 +340,9 @@ export async function validarCupomCheckout(params: {
 }
 
 function obterTaxaServicoKit(kitId: string) {
-  return kitId === "desafio-silvetes-2027-etapa-mensal" ? 5 : config.checkout.taxaServico;
+  if (kitId === "desafio-silvetes-2027-etapa-mensal") return 5;
+  if (kitId === "km-solidario-2026-lote-unico") return 0;
+  return config.checkout.taxaServico;
 }
 
 async function obterDescricaoKitComprovante(nomeEvento: string, lote: string) {
