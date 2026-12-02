@@ -1,3 +1,4 @@
+import { listarConfiguracaoEventos } from "../controllers/eventoAdminController.js";
 import { Router } from "express";
 import {
   atualizarStatusSolicitacaoReembolso,
@@ -50,6 +51,7 @@ router.get("/admin/inscricoes", listarPedidosAdmin);
 router.get("/admin/dashboard/eventos", exigirSessaoAdmin, listarEventosAdmin);
 router.get("/admin/dashboard/resumo", exigirSessaoAdmin, resumoAdmin);
 router.get("/admin/dashboard/pedidos", exigirSessaoAdmin, listarPedidosAdmin);
+router.get("/admin/eventos/lotes", listarConfiguracaoEventos);
 router.post("/admin/eventos/lotes", cadastrarEventoLotes);
 router.get("/admin/cupons", listarCuponsAdmin);
 router.get("/admin/cupons/corridas", listarCorridasCuponsAdmin);
