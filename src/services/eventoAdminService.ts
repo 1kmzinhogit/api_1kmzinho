@@ -21,6 +21,7 @@ type LoteInput = {
   lote?: unknown;
   capacidade?: unknown;
   capacidadeAtual?: unknown;
+  ilimitado?: unknown;
   dataInicio?: unknown;
   dataFim?: unknown;
   viradaPorData?: unknown;
@@ -158,10 +159,10 @@ function validarLote(loteRaw: unknown, index: number) {
   const lote = loteRaw as LoteInput;
   const id = stringObrigatoria(lote.id, `lotes[${index}].id`);
   const nomeLote = stringObrigatoria(lote.lote, `lotes[${index}].lote`);
-  const capacidade = numeroInteiroMaiorQueZero(
-    lote.capacidade,
-    `lotes[${index}].capacidade`
-  );
+  const ilimitado = lote.ilimitado === true;
+  const capacidade = ilimitado
+    ? Number.MAX_SAFE_INTEGER
+    : numeroInteiroMaiorQueZero(lote.capacidade, `lotes[${index}].capacidade`);
   const capacidadeAtual =
     lote.capacidadeAtual === undefined || lote.capacidadeAtual === null
       ? 0
@@ -174,11 +175,13 @@ function validarLote(loteRaw: unknown, index: number) {
     true,
     `lotes[${index}].viradaPorData`
   );
-  const viradaPorCapacidade = booleanOpcional(
-    lote.viradaPorCapacidade ?? lote.virada_por_capacidade,
-    true,
-    `lotes[${index}].viradaPorCapacidade`
-  );
+  const viradaPorCapacidade = ilimitado
+    ? false
+    : booleanOpcional(
+        lote.viradaPorCapacidade ?? lote.virada_por_capacidade,
+        true,
+        `lotes[${index}].viradaPorCapacidade`
+      );
 
   if (dataInicio && dataFim && dataFim <= dataInicio) {
     throw new Error(`lotes[${index}].dataFim precisa ser maior que dataInicio.`);
@@ -192,6 +195,7 @@ function validarLote(loteRaw: unknown, index: number) {
     id,
     lote: nomeLote,
     capacidade,
+    ilimitado,
     capacidadeAtual,
     dataInicio,
     dataFim,
@@ -314,4 +318,12 @@ function booleanOpcional(valor: unknown, padrao: boolean, campo: string) {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
+}
+
+export async function listarConfiguracaoEventos() {
+  const lotes = await prisma.configLote.findMany({
+    include: { precos: { orderBy: { categoria: "asc" } } },
+    orderBy: [{ nomeEvento: "asc" }, { lote: "asc" }],
+  });
+  return { lotes };
 }
