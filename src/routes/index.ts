@@ -1,3 +1,4 @@
+import { obterPedidoAdmin, excluirPedidoTesteAdmin } from "../controllers/adminPedidoController.js";
 import { listarConfiguracaoEventos } from "../controllers/eventoAdminController.js";
 import { Router } from "express";
 import {
@@ -47,6 +48,8 @@ router.use("/admin", exigirSessaoAdmin);
 router.post("/admin/auth/logout", logoutAdmin);
 router.get("/admin/auth/session", sessaoAdmin);
 router.get("/admin/auth/sessao", sessaoAdmin);
+router.get("/admin/pedidos/:id", obterPedidoAdmin);
+router.delete("/admin/pedidos/:id/teste", excluirPedidoTesteAdmin);
 router.get("/admin/inscricoes", listarPedidosAdmin);
 router.get("/admin/dashboard/eventos", exigirSessaoAdmin, listarEventosAdmin);
 router.get("/admin/dashboard/resumo", exigirSessaoAdmin, resumoAdmin);

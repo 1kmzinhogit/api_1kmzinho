@@ -1,0 +1,46 @@
+import { type Request, type Response } from "express";
+import { prisma } from "../config/db.js";
+import { validarExclusaoTeste } from "../services/adminPedidoRules.js";
+
+export async function obterPedidoAdmin(req: Request, res: Response) {
+  try {
+    const pedido = await prisma.pedido.findUnique({
+      where: { id: String(req.params.id) },
+      include: {
+        itens: true,
+        pagamentos: { select: { id: true, idPagamentoMp: true, status: true, criadoEm: true } },
+        solicitacoesReembolso: true,
+      },
+    });
+    if (!pedido) return res.status(404).json({ erro: "Pedido não encontrado." });
+    return res.json(pedido);
+  } catch {
+    return res.status(500).json({ erro: "Não foi possível carregar o pedido." });
+  }
+}
+
+export async function excluirPedidoTesteAdmin(req: Request, res: Response) {
+  const id = String(req.params.id);
+  try {
+    await prisma.$transaction(async (tx) => {
+      const rows = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM pedidos WHERE id = ${id} FOR UPDATE`;
+      if (!rows.length) throw new Error("Pedido não encontrado.");
+      const pedido = await tx.pedido.findUniqueOrThrow({ where: { id } });
+      validarExclusaoTeste(pedido, req.body);
+      // Serializa com a geração de códigos do checkout no mesmo evento e lote.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`${pedido.nomeEvento.length}:${pedido.nomeEvento}${pedido.lote}`}, 0))`;
+      await tx.pedido.delete({ where: { id } });
+      await tx.configLote.updateMany({
+        where: { nomeEvento: pedido.nomeEvento, lote: pedido.lote, capacidadeAtual: { gt: 0 } },
+        data: { capacidadeAtual: { decrement: 1 } },
+      });
+    });
+    console.info("Pedido excluído como teste pelo administrador", { id });
+    return res.json({ success: true, message: "Pedido de teste excluído. Nenhum estorno foi solicitado." });
+  } catch (error) {
+    if (error instanceof Error && ["Pedido não encontrado.", "Confirmação inválida."].includes(error.message)) {
+      return res.status(error.message === "Pedido não encontrado." ? 404 : 400).json({ erro: error.message });
+    }
+    return res.status(500).json({ erro: "Não foi possível excluir o pedido. Atualize e confira os dados." });
+  }
+}
