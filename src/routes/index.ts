@@ -24,6 +24,7 @@ import {
 import { handleWebhook } from "../webhooks/mercadoPago.js";
 import { loginAdmin, logoutAdmin, sessaoAdmin } from "../controllers/adminAuthController.js";
 import {
+  balancoMensalAdmin,
   listarEventosAdmin,
   listarPedidosAdmin,
   resumoAdmin,
@@ -53,6 +54,7 @@ router.delete("/admin/pedidos/:id/teste", excluirPedidoTesteAdmin);
 router.get("/admin/inscricoes", listarPedidosAdmin);
 router.get("/admin/dashboard/eventos", exigirSessaoAdmin, listarEventosAdmin);
 router.get("/admin/dashboard/resumo", exigirSessaoAdmin, resumoAdmin);
+router.get("/admin/dashboard/balanco-mensal", balancoMensalAdmin);
 router.get("/admin/dashboard/pedidos", exigirSessaoAdmin, listarPedidosAdmin);
 router.get("/admin/eventos/lotes", listarConfiguracaoEventos);
 router.post("/admin/eventos/lotes", cadastrarEventoLotes);
