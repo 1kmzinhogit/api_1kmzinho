@@ -140,6 +140,25 @@ ticketMedio
 
 `resumo.distanciasSelecionadas` lista as distâncias escolhidas nos pedidos aprovados, usando o mesmo valor salvo no comprovante. Cada item contém `nomeEvento` e `distancia` (por exemplo, `{ nomeEvento: "Corrida", distancia: "3.5KM" }`). A lista respeita os filtros de evento e período.
 
+### Balanço mensal
+
+`GET /admin/dashboard/balanco-mensal?mes=2026-11&pagina=1` exige sessão administrativa.
+
+- `mes`: obrigatório, formato `AAAA-MM`; `pagina`: inteiro positivo, padrão `1`.
+- Retorna `total` de tickets, `valorTotal`, `eventos` com tickets e valor por evento, `vendas` paginadas, `datasEstimadas`, `pagina`, `limite` (50), `totalPaginas` e `atualizadoEm`.
+- Cada pedido/inscrição conta uma vez, independentemente das tentativas de pagamento ou itens adicionais.
+- Considera somente pedidos atualmente `APROVADO`; cancelados e reembolsados ficam de fora.
+- Usa `date_approved` do pagamento, no fuso `America/Sao_Paulo`, com início inclusivo e fim exclusivo do mês.
+- Sem data de aprovação histórica, usa o registro do pagamento ou a criação do pedido. Esses tickets têm `dataEstimada: true`.
+- `valorTotal` corresponde ao total pago pelos compradores, incluindo taxas; não representa comissão ou repasse líquido.
+- As métricas e o resumo por evento abrangem o mês inteiro, mesmo ao trocar a página da lista.
+
+### Confirmação de exclusão de pedido de teste
+
+`DELETE /admin/pedidos/:id/teste` exige `codigoPedido`, `nomeEvento`, `lote`, `confirmacao: "EXCLUIR TESTE"` e `fraseConfirmacao: "excluir pedido"` no JSON. A frase deve ser digitada no painel, além do código e da caixa de confirmação. Confirmações ausentes ou divergentes retornam `400`.
+
+Publique API e painel juntos: a API passa a exigir o novo campo de confirmação. Essas alterações não exigem migração de banco.
+
 ### Inscrições paginadas
 
 ```ts
