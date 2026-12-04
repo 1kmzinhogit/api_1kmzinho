@@ -29,6 +29,7 @@ export async function obterBalancoMensal(query: Record<string, unknown>) {
         FROM pagamentos WHERE id_pedido = p.id AND status = 'APROVADO'
       ) pg ON TRUE
       WHERE p.status = 'APROVADO'
+        AND (${filtros.nomeEvento}::text IS NULL OR p.nome_evento = ${filtros.nomeEvento})
     ), mensal AS (
       SELECT * FROM aprovados WHERE aprovado_em >= ${filtros.inicio} AND aprovado_em < ${filtros.fim}
     ), eventos AS (

@@ -10,8 +10,12 @@ export function validarBalancoMensal(query: Record<string, unknown>) {
       !Number.isSafeInteger(pagina) || pagina < 1 || pagina > 1_000_000) {
     throw new Error("pagina inválida.");
   }
+  if (query.nomeEvento !== undefined && typeof query.nomeEvento !== "string") {
+    throw new Error("nomeEvento inválido.");
+  }
+  const nomeEvento = query.nomeEvento?.trim() || null;
   // Limites exclusivos em São Paulo (UTC-3); não dependem do fuso do servidor.
   const inicio = new Date(`${query.mes}-01T00:00:00-03:00`);
   const fim = new Date(Date.UTC(ano, mes, 1, 3));
-  return { mes: query.mes, inicio, fim, pagina, limite: 50 };
+  return { mes: query.mes, inicio, fim, pagina, limite: 50, nomeEvento };
 }

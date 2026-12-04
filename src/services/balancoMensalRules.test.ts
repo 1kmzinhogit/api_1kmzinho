@@ -2,6 +2,16 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { validarBalancoMensal } from "./balancoMensalRules.js";
 
+test("filtro opcional de evento aceita nome, normaliza espaços e mantém balanço geral", () => {
+  for (const nomeEvento of [undefined, "", "   "]) {
+    assert.equal(validarBalancoMensal({ mes: "2026-12", nomeEvento }).nomeEvento, null);
+  }
+  assert.equal(validarBalancoMensal({ mes: "2026-12", nomeEvento: " Corrida d'Água " }).nomeEvento, "Corrida d'Água");
+  for (const nomeEvento of [null, [], {}, 123]) {
+    assert.throws(() => validarBalancoMensal({ mes: "2026-12", nomeEvento }), /nomeEvento inválido/);
+  }
+});
+
 test("limites do mês em São Paulo, incluindo fevereiro bissexto e virada do ano", () => {
   const fevereiro = validarBalancoMensal({ mes: "2024-02" });
   assert.equal(fevereiro.inicio.toISOString(), "2024-02-01T03:00:00.000Z");
