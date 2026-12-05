@@ -1,4 +1,5 @@
 import PDFDocument from "pdfkit";
+import { agruparEquipesParaRelatorio } from "./reportTeamOrdering.js";
 import { prisma } from "../config/db.js";
 import { enviarRelatorioKits, type ResumoCamisasRelatorio } from "./emailService.js";
 import { Buffer } from "buffer";
@@ -274,10 +275,10 @@ function construirPDF(pedidos: any[], nomeEvento: string, lote?: string): Promis
     doc.moveTo(40, doc.y).lineTo(555, doc.y).stroke("#cccccc");
     doc.moveDown(1);
 
-    const grupos = agruparPorEquipe(pedidos);
+    const grupos = agruparEquipesParaRelatorio(pedidos);
     let kitNumero = 1;
 
-    for (const [equipe, membros] of Object.entries(grupos)) {
+    for (const [equipe, membros] of grupos) {
       if (doc.y > 680) doc.addPage();
 
       doc.fontSize(13).font("Helvetica-Bold").fillColor("#1a73e8")
@@ -392,15 +393,6 @@ function normalizarBusca(valor: string) {
 function ordemTamanho(tamanho: string): number {
   const indice = ORDEM_TAMANHOS.indexOf(tamanho);
   return indice >= 0 ? indice : ORDEM_TAMANHOS.length;
-}
-
-function agruparPorEquipe(pedidos: any[]): Record<string, any[]> {
-  return pedidos.reduce((grupos, pedido) => {
-    const equipe = pedido.equipe ?? "";
-    if (!grupos[equipe]) grupos[equipe] = [];
-    grupos[equipe].push(pedido);
-    return grupos;
-  }, {} as Record<string, any[]>);
 }
 
 function formatarCPF(cpf: string): string {
