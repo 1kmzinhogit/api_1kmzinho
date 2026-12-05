@@ -124,4 +124,3 @@ test('carrossel aceita três fotos; observações e PDFs possuem limites', () =>
   config.observacoes = ''; config.documentos = Array.from({ length: 6 }, () => structuredClone(config.documentos[0]!))
   assert.throws(() => validateCatalogConfig(config), /cinco documentos/)
 })
-

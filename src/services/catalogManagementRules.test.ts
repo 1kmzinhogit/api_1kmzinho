@@ -10,4 +10,3 @@ test('exclusão exige o nome exato, incluindo letras maiúsculas e acentos', () 
   }
   assert.throws(() => confirmCatalogRemoval('', ''))
 })
-
