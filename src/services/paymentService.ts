@@ -30,8 +30,10 @@ import {
 import { validarElegibilidadeCupom } from "./couponRules.js";
 import { filaCheckout } from "./checkoutQueue.js";
 import { CheckoutPagamentoIndisponivelError } from "./paymentErrors.js";
+import { loadCatalogLot, resolveCatalogCheckout, reserveCatalogCategory } from './catalogService.js';
 
 let statusCache: { data: unknown; expiresAt: number } | null = null;
+export function invalidateCatalogLotStatusCache() { statusCache = null; }
 const MAX_TENTATIVAS_TRANSACAO = 5;
 const KIT_DISTANCIA_CONFIGURAVEL_ID = "desafio-silvetes-2027-etapa-mensal";
 const ALIASES_KIT_PERCURSO = new Map<string, string>([
@@ -102,10 +104,15 @@ export async function criarPedido(payload: CheckoutInput) {
     executarTransacaoComTentativa(() =>
       prisma.$transaction(
         async (tx) => {
+          const regraCatalogo = payload.kitId.startsWith('catalogo-lote-')
+            ? await resolveCatalogCheckout(tx, payload.kitId, payload.distanciaPersonalizada, payload.numeroCamisa, payload.corCamisa)
+            : null;
+          const distanciaPedido = regraCatalogo?.distancia ?? distanciaPersonalizada ?? kitResolvido.distanciaAlias;
           const kit = await buscarKitCheckout(tx, kitResolvido.kitId, categoria);
 
           // Serialize code generation using the same scope as the unique constraint.
           await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`${kit.nomeEvento.length}:${kit.nomeEvento}${kit.lote}`}, 0))`;
+          if (regraCatalogo) await reserveCatalogCategory(tx, regraCatalogo, categoria);
           validarJanelaLoteDisponivel(kit.dataInicio, kit.dataFim, kit.viradaPorData);
 
           const regraCapacidadeCompartilhada = kit.grupoCapacidade
@@ -135,7 +142,7 @@ export async function criarPedido(payload: CheckoutInput) {
             nomeEvento: kit.nomeEvento,
             lote: kit.lote,
           };
-          const controlarCapacidade = kit.viradaPorCapacidade && !regraCapacidadeCompartilhada;
+          const controlarCapacidade = kit.viradaPorCapacidade && (!regraCapacidadeCompartilhada || Boolean(regraCatalogo));
           const [soldSlots, reservasAtivas] = controlarCapacidade
             ? [
                 await tx.pedido.count({ where: { ...pedidosDoLote, status: "APROVADO" } }),
@@ -158,7 +165,7 @@ export async function criarPedido(payload: CheckoutInput) {
             throw new Error("Lote esgotado ou com pagamentos em processamento.");
           }
 
-          const taxaServico = obterTaxaServicoKit(kit.id);
+          const taxaServico = regraCatalogo?.taxaServico ?? obterTaxaServicoKit(kit.id);
           const cupomCodigo = payload.cupom?.trim().toUpperCase() || null;
           let descontoCupom = 0;
           if (cupomCodigo) {
@@ -307,6 +314,9 @@ export async function validarCupomCheckout(params: {
   categoria: CategoriaPedido;
   cupom: string;
 }) {
+  const regraCatalogo = params.kitId.startsWith('catalogo-lote-')
+    ? await loadCatalogLot(prisma, params.kitId)
+    : null;
   const kitResolvido = resolverKitPercurso(params.kitId);
   const kit = await prisma.configLote.findFirst({
     where: { id: kitResolvido.kitId, ativo: true },
@@ -333,7 +343,7 @@ export async function validarCupomCheckout(params: {
 
   const valorIngresso = kit.precos[0].valor;
   const descontoCupom = Math.min(cupom.desconto, valorIngresso);
-  const taxaServico = obterTaxaServicoKit(kit.id);
+  const taxaServico = regraCatalogo?.kit.taxaServico ?? obterTaxaServicoKit(kit.id);
   const total = Math.round((valorIngresso - descontoCupom + taxaServico) * 100) / 100;
 
   return { codigoCupom, valorIngresso, descontoCupom, taxaServico, total };
@@ -480,8 +490,9 @@ export async function listarStatusLotes(nomeEvento?: string) {
     const vendidosEfetivos = totaisCompartilhados?.vendidos ?? vendidos;
     const reservadosEfetivos = totaisCompartilhados?.reservados ?? reservados;
     const ilimitado = capacidadeEfetiva >= Number.MAX_SAFE_INTEGER;
-    const vagasRestantes = ilimitado ? Number.MAX_SAFE_INTEGER : Math.max(0, capacidadeEfetiva - vendidosEfetivos);
-    const vagasReservaveis = ilimitado ? Number.MAX_SAFE_INTEGER : Math.max(0, capacidadeEfetiva - reservadosEfetivos);
+    const limiteLoteCatalogo = loteConfig.id.startsWith('catalogo-lote-');
+    const vagasRestantes = ilimitado ? Number.MAX_SAFE_INTEGER : Math.min(Math.max(0, capacidadeEfetiva - vendidosEfetivos), limiteLoteCatalogo ? Math.max(0, loteConfig.capacidade - vendidos) : Infinity);
+    const vagasReservaveis = ilimitado ? Number.MAX_SAFE_INTEGER : Math.min(Math.max(0, capacidadeEfetiva - reservadosEfetivos), limiteLoteCatalogo ? Math.max(0, loteConfig.capacidade - reservados) : Infinity);
     const percentualVendido = calcularPercentual(vendidosEfetivos, capacidadeEfetiva);
     const dentroDaJanela = loteDentroDaJanela(
       loteConfig.dataInicio,

@@ -24,3 +24,6 @@ coverage
 /prisma/seed.sh
 /prisma/seed.sql
 /prisma/seed.py
+
+!/prisma/migrations/20261205000000_catalogo_novas_corridas/
+!/prisma/migrations/20261205000000_catalogo_novas_corridas/migration.sql
