@@ -2,6 +2,42 @@ generator client {
   provider = "prisma-client-js"
 }
 
+// The new catalog is additive; existing ConfigLote and Pedido models are unchanged.
+model CatalogoEvento {
+  id               String   @id
+  nome             String   @unique
+  slug             String   @unique
+  rascunho         Json
+  publicado        Json?
+  ultimaPublicacao Json?    @map("ultima_publicacao")
+  versao           Int      @default(1)
+  publicadoEm      DateTime? @map("publicado_em") @db.Timestamptz()
+  atualizadoEm     DateTime @default(now()) @map("atualizado_em") @db.Timestamptz()
+  excluidoEm       DateTime? @map("excluido_em") @db.Timestamptz()
+  lotes            CatalogoLote[]
+  @@map("catalogo_eventos")
+}
+
+model CatalogoLote {
+  id       String @id
+  eventoId String @map("evento_id")
+  evento   CatalogoEvento @relation(fields: [eventoId], references: [id])
+  @@index([eventoId])
+  @@map("catalogo_lotes")
+}
+
+model CatalogoMidia {
+  id            String @id
+  hash          String @unique
+  nome          String
+  mime          String
+  conteudo      Bytes @db.ByteA
+  originalBytes Int @map("original_bytes")
+  url           String
+  criadoEm      DateTime @default(now()) @map("criado_em") @db.Timestamptz()
+  @@map("catalogo_midias")
+}
+
 datasource db {
   provider  = "postgresql"
   url       = env("DATABASE_URL")

@@ -1,6 +1,7 @@
 import cors from "cors";
 import express from "express";
 import routes from "./routes/index.js";
+import { exigirSessaoAdmin } from './services/adminAuthService.js';
 
 const app = express();
 
@@ -23,6 +24,9 @@ app.use(cors({
   exposedHeaders: ["Retry-After"],
 }));
 
+// Authenticate uploads before accepting their larger JSON body (base64 is transport only).
+app.use('/admin/catalogo/midias', exigirSessaoAdmin, express.json({ limit: '8mb' }));
+app.use('/admin/catalogo/corridas', exigirSessaoAdmin, express.json({ limit: '512kb' }));
 app.use(express.json());
 app.use(routes);
 
