@@ -1,3 +1,4 @@
+import { limitesAprovacao, vendasAprovadasSql } from "./vendasAprovadasSql.js";
 import { type Prisma, type StatusPedido } from "@prisma/client";
 import { prisma } from "../config/db.js";
 import { listarStatusLotes } from "./paymentService.js";
@@ -62,15 +63,34 @@ export async function listarEventosDashboard() {
 
 export async function obterResumoDashboard(filtros: FiltrosDashboard) {
   const where = montarWhere(filtros);
-  const [grupos, lotesStatus] = await Promise.all([
+  const { inicio, fim } = limitesAprovacao(filtros.dataInicio, filtros.dataFim);
+  const [outrosGrupos, lotesStatus, gruposAprovados] = await Promise.all([
     prisma.pedido.groupBy({
       by: ["nomeEvento", "lote", "distancia", "status"],
-      where,
+      where: { ...where, status: { not: "APROVADO" } },
       _count: { _all: true },
       _sum: { total: true, valorIngresso: true },
     }),
     listarStatusLotes(filtros.nomeEvento) as Promise<StatusLoteDashboard[]>,
+    prisma.$queryRaw<Array<{
+      nomeEvento: string; lote: string; distancia: string; quantidade: number;
+      total: number; valorIngresso: number;
+    }>>`
+      WITH aprovados AS (${vendasAprovadasSql(filtros.nomeEvento)})
+      SELECT nome_evento AS "nomeEvento", lote, distancia, COUNT(*)::int AS quantidade,
+        SUM(total)::float8 AS total, SUM(valor_ingresso)::float8 AS "valorIngresso"
+      FROM aprovados
+      WHERE (${inicio}::timestamptz IS NULL OR aprovado_em >= ${inicio})
+        AND (${fim}::timestamptz IS NULL OR aprovado_em < ${fim})
+      GROUP BY nome_evento, lote, distancia
+    `,
   ]);
+  const grupos = [...outrosGrupos, ...gruposAprovados.map((grupo) => ({
+    nomeEvento: grupo.nomeEvento, lote: grupo.lote, distancia: grupo.distancia,
+    status: "APROVADO" as const,
+    _count: { _all: grupo.quantidade },
+    _sum: { total: grupo.total, valorIngresso: grupo.valorIngresso },
+  }))];
 
   const totaisStatus: Record<StatusPedido, number> = {
     APROVADO: 0,

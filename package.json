@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "tsx watch src/server.ts",
     "build": "tsc -p tsconfig.json",
-    "test": "node --import tsx --test src/services/checkoutRules.test.ts src/services/checkoutQueue.test.ts src/services/customerAccessRules.test.ts src/services/refundRules.test.ts src/services/sharedCapacityRules.test.ts src/services/couponRules.test.ts src/services/cupomAdminService.test.ts src/services/balancoMensalRules.test.ts src/services/evolucaoVendasRules.test.ts src/services/adminPedidoRules.test.ts src/services/reportTeamOrdering.test.ts",
+    "test": "node --import tsx --test src/services/checkoutRules.test.ts src/services/checkoutQueue.test.ts src/services/customerAccessRules.test.ts src/services/refundRules.test.ts src/services/sharedCapacityRules.test.ts src/services/couponRules.test.ts src/services/cupomAdminService.test.ts src/services/balancoMensalRules.test.ts src/services/vendasAprovadasSql.test.ts src/services/evolucaoVendasRules.test.ts src/services/adminPedidoRules.test.ts src/services/reportTeamOrdering.test.ts",
     "test:evolucao": "node --import tsx --test src/services/evolucaoVendasRules.test.ts",
     "start": "node dist/server.js",
     "prisma:generate": "prisma generate",
