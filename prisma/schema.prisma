@@ -13,6 +13,7 @@ model CatalogoEvento {
   versao           Int      @default(1)
   publicadoEm      DateTime? @map("publicado_em") @db.Timestamptz()
   atualizadoEm     DateTime @default(now()) @map("atualizado_em") @db.Timestamptz()
+  excluidoEm       DateTime? @map("excluido_em") @db.Timestamptz()
   lotes            CatalogoLote[]
   @@map("catalogo_eventos")
 }
