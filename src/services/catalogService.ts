@@ -3,31 +3,35 @@ import { Prisma } from '@prisma/client';
 import { prisma } from '../config/db.js';
 import { validateCatalogConfig, resolveCatalogDistance, catalogLotName, catalogQuotaAvailability, type CatalogConfig, type CatalogMedia, type CatalogEvent, type CatalogCategory } from '../catalog/catalogRules.js';
 import { MAX_MEDIA_BYTES, optimizeCatalogImage } from './catalogMedia.js';
+import { confirmCatalogRemoval } from '../catalog/eventManagementRules.js';
 
 export class CatalogError extends Error {
   constructor(message: string, public status = 400) { super(message); }
 }
 type Client = Pick<Prisma.TransactionClient, '$queryRaw'>;
-type Row = { id: string; nome: string; slug: string; rascunho: CatalogConfig; publicado: CatalogConfig | null; ultima_publicacao: CatalogConfig | null; versao: number; publicado_em: Date | null; atualizado_em: Date };
+type Row = { id: string; nome: string; slug: string; rascunho: CatalogConfig; publicado: CatalogConfig | null; ultima_publicacao: CatalogConfig | null; versao: number; publicado_em: Date | null; atualizado_em: Date; excluido_em: Date | null };
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 const LEGACY_NAMES = new Set(['km solidário', 'km solidario', 'desafio silvetes 2027']);
-function mapEvent(row: Row, publicView = false): CatalogEvent {
+function mapEvent(row: Row, publicView = false): CatalogEvent & { excluidoEm: string | null } {
   return { id: row.id, versao: publicView ? row.publicado_em!.getTime() : row.versao, config: publicView ? row.publicado! : row.rascunho,
-    publicado: Boolean(row.publicado), publicadoEm: row.publicado_em?.toISOString() ?? null, atualizadoEm: row.atualizado_em.toISOString() };
+    publicado: Boolean(row.publicado), publicadoEm: row.publicado_em?.toISOString() ?? null, atualizadoEm: row.atualizado_em.toISOString(), excluidoEm: row.excluido_em?.toISOString() ?? null };
 }
 function validId(id: string) { if (!UUID.test(id)) throw new CatalogError('Evento inválido.'); }
 function validate(input: unknown, publishing = false) {
   try { return validateCatalogConfig(input, publishing); }
   catch (error) { throw new CatalogError(error instanceof Error ? error.message : 'Cadastro inválido.'); }
 }
-export async function listCatalogAdmin() {
-  return (await prisma.$queryRaw<Row[]>`SELECT * FROM catalogo_eventos ORDER BY atualizado_em DESC`).map(row => mapEvent(row));
+export async function listCatalogAdmin(trash = false) {
+  const rows = trash
+    ? await prisma.$queryRaw<Row[]>`SELECT * FROM catalogo_eventos WHERE excluido_em IS NOT NULL ORDER BY excluido_em DESC`
+    : await prisma.$queryRaw<Row[]>`SELECT * FROM catalogo_eventos WHERE excluido_em IS NULL ORDER BY atualizado_em DESC`;
+  return rows.map(row => mapEvent(row));
 }
 export async function listCatalogPublic(slug?: string) {
   try {
     const rows = slug
-      ? await prisma.$queryRaw<Row[]>`SELECT * FROM catalogo_eventos WHERE publicado IS NOT NULL AND slug = ${slug}`
-      : await prisma.$queryRaw<Row[]>`SELECT * FROM catalogo_eventos WHERE publicado IS NOT NULL ORDER BY publicado_em DESC`;
+      ? await prisma.$queryRaw<Row[]>`SELECT * FROM catalogo_eventos WHERE publicado IS NOT NULL AND excluido_em IS NULL AND slug = ${slug}`
+      : await prisma.$queryRaw<Row[]>`SELECT * FROM catalogo_eventos WHERE publicado IS NOT NULL AND excluido_em IS NULL ORDER BY publicado_em DESC`;
     return rows.map(row => mapEvent(row, true));
   } catch (error) {
     // An additive rollout must not break the existing static catalog before migration.
@@ -60,6 +64,7 @@ export async function saveCatalogEvent(input: unknown, id?: string, expectedVers
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('catalogo-admin'))`;
     const existing = id ? (await tx.$queryRaw<Row[]>`SELECT * FROM catalogo_eventos WHERE id = ${id} FOR UPDATE`)[0] : null;
     if (id && !existing) throw new CatalogError('Corrida não encontrada.', 404);
+    if (existing?.excluido_em) throw new CatalogError('Esta corrida está na lixeira. Restaure o cadastro antes de editar.', 409);
     if (existing && existing.versao !== expectedVersion) throw new CatalogError('O cadastro mudou em outra aba. Reabra a corrida antes de salvar.', 409);
     if (existing?.publicado_em && (existing.nome !== config.nome.trim() || existing.slug !== config.slug)) throw new CatalogError('Nome e endereço ficam fixos depois da primeira publicação para preservar inscrições e links.');
     const collisions = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM catalogo_eventos WHERE (lower(nome) = lower(${config.nome.trim()}) OR slug = ${config.slug}) AND id <> ${id ?? ''}`;
@@ -86,6 +91,7 @@ export async function publishCatalogEvent(id: string, version: number, publishin
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('catalogo-admin'))`;
     const row = (await tx.$queryRaw<Row[]>`SELECT * FROM catalogo_eventos WHERE id = ${id} FOR UPDATE`)[0];
     if (!row) throw new CatalogError('Corrida não encontrada.', 404);
+    if (row.excluido_em) throw new CatalogError('Esta corrida está na lixeira. Restaure o cadastro antes de publicar.', 409);
     if (row.versao !== version) throw new CatalogError('O cadastro mudou. Reabra a corrida antes de publicar.', 409);
     const config = validate(row.rascunho, publishing);
     const previous = row.ultima_publicacao;
@@ -140,9 +146,33 @@ export async function publishCatalogEvent(id: string, version: number, publishin
     return mapEvent(rows[0]);
   }, { timeout: 20000 });
 }
+async function changeCatalogDeletion(id: string, version: number, restoring: boolean, confirmation?: unknown) {
+  validId(id);
+  return prisma.$transaction(async tx => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('catalogo-admin'))`;
+    const row = (await tx.$queryRaw<Row[]>`SELECT * FROM catalogo_eventos WHERE id = ${id} FOR UPDATE`)[0];
+    if (!row) throw new CatalogError('Corrida não encontrada.', 404);
+    if (row.versao !== version) throw new CatalogError('O cadastro mudou. Atualize a lista antes de continuar.', 409);
+    if (restoring ? !row.excluido_em : Boolean(row.excluido_em)) throw new CatalogError(restoring ? 'Esta corrida não está na lixeira.' : 'Esta corrida já está na lixeira.', 409);
+    if (!restoring) {
+      try { confirmCatalogRemoval(row.rascunho.nome, confirmation); }
+      catch (error) { throw new CatalogError(error instanceof Error ? error.message : 'Confirmação inválida.'); }
+    }
+    // Never remove orders or media. Restoring keeps the event offline until reviewed.
+    const lots = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM catalogo_lotes WHERE evento_id = ${id}`;
+    if (lots.length) await tx.configLote.updateMany({ where: { id: { in: lots.map(lot => lot.id) } }, data: { ativo: false } });
+    const rows = restoring
+      ? await tx.$queryRaw<Row[]>`UPDATE catalogo_eventos SET excluido_em = NULL, publicado = NULL, versao = versao + 1, atualizado_em = now() WHERE id = ${id} RETURNING *`
+      : await tx.$queryRaw<Row[]>`UPDATE catalogo_eventos SET excluido_em = now(), publicado = NULL, versao = versao + 1, atualizado_em = now() WHERE id = ${id} RETURNING *`;
+    return mapEvent(rows[0]);
+  });
+}
+export const removeCatalogEvent = (id: string, version: number, confirmation: unknown) => changeCatalogDeletion(id, version, false, confirmation);
+export const restoreCatalogEvent = (id: string, version: number) => changeCatalogDeletion(id, version, true);
+
 export async function loadCatalogLot(client: Client, lotId: string) {
   const rows = await client.$queryRaw<Array<{ id: string; publicado: CatalogConfig | null }>>`
-    SELECT e.id, e.publicado FROM catalogo_eventos e JOIN catalogo_lotes l ON l.evento_id = e.id WHERE l.id = ${lotId} FOR SHARE OF e`;
+    SELECT e.id, e.publicado FROM catalogo_eventos e JOIN catalogo_lotes l ON l.evento_id = e.id WHERE l.id = ${lotId} AND e.excluido_em IS NULL FOR SHARE OF e`;
   const config = rows[0]?.publicado;
   if (!config) throw new CatalogError('Esta corrida não está publicada ou o lote não existe.');
   for (const kit of config.kits) {

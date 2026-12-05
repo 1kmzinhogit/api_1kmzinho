@@ -57,6 +57,8 @@ router.post('/admin/catalogo/corridas', catalogo.save);
 router.put('/admin/catalogo/corridas/:id', catalogo.save);
 router.post('/admin/catalogo/corridas/:id/publicar', catalogo.publish);
 router.post('/admin/catalogo/corridas/:id/despublicar', catalogo.unpublish);
+router.delete('/admin/catalogo/corridas/:id', catalogo.remove);
+router.post('/admin/catalogo/corridas/:id/restaurar', catalogo.restore);
 router.post('/admin/catalogo/midias', catalogo.upload);
 router.post("/admin/auth/logout", logoutAdmin);
 router.get("/admin/auth/session", sessaoAdmin);
