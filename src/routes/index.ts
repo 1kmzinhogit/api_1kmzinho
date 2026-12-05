@@ -1,6 +1,7 @@
 import { obterPedidoAdmin, excluirPedidoTesteAdmin } from "../controllers/adminPedidoController.js";
 import { listarConfiguracaoEventos } from "../controllers/eventoAdminController.js";
 import { Router } from "express";
+import * as catalogo from '../controllers/catalogController.js';
 import {
   atualizarStatusSolicitacaoReembolso,
   cancelarPagamento,
@@ -43,10 +44,20 @@ router.get("/health", (_req, res) => {
 router.post("/checkout", checkout);
 router.post("/cupons/validar", validarCupomCheckout);
 router.get("/lotes/status", listarStatusLotes);
+router.get('/catalogo/corridas', catalogo.listPublic);
+router.get('/catalogo/corridas/:slug', catalogo.listPublic);
+router.get('/catalogo/midias/:id', catalogo.media);
+router.get('/catalogo/disponibilidade', catalogo.availability);
 
 // Painel administrativo (sessão por cookie httpOnly)
 router.post("/admin/auth/login", loginAdmin);
 router.use("/admin", exigirSessaoAdmin);
+router.get('/admin/catalogo/corridas', catalogo.listAdmin);
+router.post('/admin/catalogo/corridas', catalogo.save);
+router.put('/admin/catalogo/corridas/:id', catalogo.save);
+router.post('/admin/catalogo/corridas/:id/publicar', catalogo.publish);
+router.post('/admin/catalogo/corridas/:id/despublicar', catalogo.unpublish);
+router.post('/admin/catalogo/midias', catalogo.upload);
 router.post("/admin/auth/logout", logoutAdmin);
 router.get("/admin/auth/session", sessaoAdmin);
 router.get("/admin/auth/sessao", sessaoAdmin);
