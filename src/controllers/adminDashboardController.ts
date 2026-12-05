@@ -1,6 +1,15 @@
 import { type Request, type Response } from "express";
 import * as dashboard from "../services/adminDashboardService.js";
 import { obterBalancoMensal } from "../services/balancoMensalService.js";
+import { obterEvolucaoVendas } from "../services/evolucaoVendasService.js";
+
+export async function evolucaoVendasAdmin(req: Request, res: Response) {
+  try {
+    return res.status(200).json(await obterEvolucaoVendas(req.query));
+  } catch (error) {
+    return erroDashboard(res, error);
+  }
+}
 
 export async function balancoMensalAdmin(req: Request, res: Response) {
   try {
