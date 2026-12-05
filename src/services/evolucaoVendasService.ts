@@ -1,3 +1,4 @@
+import { vendasAprovadasSql } from "./vendasAprovadasSql.js";
 import { prisma } from "../config/db.js";
 import { montarEvolucaoVendas, validarEvolucaoVendas, type DiaVendas } from "./evolucaoVendasRules.js";
 
@@ -7,17 +8,7 @@ export async function obterEvolucaoVendas(query: Record<string, unknown>) {
   // aprovação. Histórico sem date_approved usa registro do pagamento ou pedido.
   const linhas = await prisma.$queryRaw<DiaVendas[]>`
     WITH aprovados AS (
-      SELECT p.total,
-        COALESCE(pg.aprovado_em, pg.registrado_em, p.criado_em AT TIME ZONE 'UTC') AS aprovado_em,
-        pg.aprovado_em IS NULL AS data_estimada
-      FROM pedidos p
-      LEFT JOIN LATERAL (
-        SELECT MIN(NULLIF(resposta_raw->>'date_approved', '')::timestamptz) AS aprovado_em,
-          MIN(criado_em AT TIME ZONE 'UTC') AS registrado_em
-        FROM pagamentos WHERE id_pedido = p.id AND status = 'APROVADO'
-      ) pg ON TRUE
-      WHERE p.status = 'APROVADO'
-        AND (${filtros.nomeEvento}::text IS NULL OR p.nome_evento = ${filtros.nomeEvento})
+      ${vendasAprovadasSql(filtros.nomeEvento)}
     ), movimentos AS (
       SELECT (aprovado_em AT TIME ZONE 'America/Sao_Paulo')::date AS dia,
         1 AS aprovadas, 0 AS pendentes, total AS arrecadacao,
