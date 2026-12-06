@@ -105,6 +105,7 @@ export async function validarCupomCheckout(req: Request, res: Response) {
 }
 
 export async function consultarPorCpf(req: Request, res: Response) {
+  res.setHeader('Cache-Control', 'no-store');
   try {
     const cpf = typeof req.query.cpf === "string" ? req.query.cpf : "";
     const email = typeof req.query.email === "string" ? req.query.email : "";

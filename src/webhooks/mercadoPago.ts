@@ -1,8 +1,8 @@
 import { type Request, type Response } from "express";
 import {
-  processarWebhookPagamento,
   processarWebhookPagamentoSimulado,
 } from "../services/paymentService.js";
+import { enfileirarPagamento } from '../services/paymentQueue.js';
 
 export async function handleWebhook(req: Request, res: Response) {
   try {
@@ -41,7 +41,9 @@ export async function handleWebhook(req: Request, res: Response) {
       return res.sendStatus(200);
     }
 
-    await processarWebhookPagamento(String(idPagamento));
+    if (!/^\d{1,30}$/.test(String(idPagamento))) return res.sendStatus(400);
+    await enfileirarPagamento('PAGAMENTO', String(idPagamento), undefined, true);
+    console.info('Webhook de pagamento persistido:', { idPagamento: String(idPagamento) });
 
     return res.sendStatus(200);
   } catch (error) {

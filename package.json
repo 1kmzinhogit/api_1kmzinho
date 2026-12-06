@@ -4,6 +4,8 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "test:pagamentos": "node --import tsx --test src/services/paymentSyncRules.test.ts src/services/paymentSync.test.ts",
+    "pagamentos:migrar": "prisma db execute --file prisma/migrations/20261206000000_fila_pagamentos/migration.sql --schema prisma/schema.prisma",
     "test:catalogo": "node --import tsx --test src/services/catalogRules.test.ts src/services/catalogMedia.test.ts src/services/catalogRoutes.test.ts src/services/catalogManagementRules.test.ts",
     "catalogo:migrar": "prisma db execute --file prisma/migrations/20261205000000_catalogo_novas_corridas/migration.sql --schema prisma/schema.prisma && prisma db execute --file prisma/migrations/20261205000001_catalogo_lixeira/migration.sql --schema prisma/schema.prisma",
     "dev": "tsx watch src/server.ts",
