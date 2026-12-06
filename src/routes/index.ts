@@ -1,6 +1,7 @@
 import { obterPedidoAdmin, excluirPedidoTesteAdmin } from "../controllers/adminPedidoController.js";
 import { listarConfiguracaoEventos } from "../controllers/eventoAdminController.js";
 import { Router } from "express";
+import { consultarStatusPagamento } from '../controllers/paymentStatusController.js';
 import * as catalogo from '../controllers/catalogController.js';
 import {
   atualizarStatusSolicitacaoReembolso,
@@ -44,6 +45,7 @@ router.get("/health", (_req, res) => {
 router.post("/checkout", checkout);
 router.post("/cupons/validar", validarCupomCheckout);
 router.get("/lotes/status", listarStatusLotes);
+router.get('/pagamentos/status', consultarStatusPagamento);
 router.get('/catalogo/corridas', catalogo.listPublic);
 router.get('/catalogo/corridas/:slug', catalogo.listPublic);
 router.get('/catalogo/midias/:id', catalogo.media);

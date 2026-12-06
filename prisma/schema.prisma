@@ -51,6 +51,22 @@ enum StatusPedido {
   CANCELADO
 }
 
+model FilaPagamento {
+  chave         String   @id
+  tipo          String
+  recurso       String
+  revisao       Int      @default(1)
+  tentativas    Int      @default(0)
+  disponivelEm  DateTime @default(now()) @map("disponivel_em") @db.Timestamptz()
+  bloqueadoAte  DateTime? @map("bloqueado_ate") @db.Timestamptz()
+  token         String?
+  ultimoErro    String?  @map("ultimo_erro")
+  criadoEm      DateTime @default(now()) @map("criado_em") @db.Timestamptz()
+
+  @@index([tipo, disponivelEm], map: "fila_pagamentos_disponivel_idx")
+  @@map("fila_pagamentos")
+}
+
 enum StatusPagamento {
   PENDENTE
   APROVADO

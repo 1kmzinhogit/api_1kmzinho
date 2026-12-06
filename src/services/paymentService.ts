@@ -30,6 +30,9 @@ import {
 import { validarElegibilidadeCupom } from "./couponRules.js";
 import { filaCheckout } from "./checkoutQueue.js";
 import { CheckoutPagamentoIndisponivelError } from "./paymentErrors.js";
+import { aceitarAtualizacaoPagamento, validarPagamentoRecebido } from './paymentSyncRules.js';
+import { enfileirarPagamento, solicitarReconciliacao } from './paymentQueue.js';
+import { enviarComprovanteInscricao } from './emailService.js';
 import { loadCatalogLot, resolveCatalogCheckout, reserveCatalogCategory } from './catalogService.js';
 
 let statusCache: { data: unknown; expiresAt: number } | null = null;
@@ -245,7 +248,7 @@ export async function criarPedido(payload: CheckoutInput) {
       pending: `${process.env.FRONTEND_URL}/pagamento/status?status=pendente`,
     },
     auto_return: "approved",
-    notification_url: `${process.env.API_PUBLIC_URL}/webhooks/mercadopago`,
+    notification_url: `${config.app.apiPublicUrl}/webhooks/mercadopago`,
   };
   const idempotencyKey = pedido.id;
 
@@ -798,7 +801,11 @@ export async function processarWebhookPagamento(idPagamentoMp: string) {
 
   const statusMapeado = mapearStatus(status ?? "pending");
 
-  await registrarPagamento({
+  if (!pedido.idPreferencia) throw new Error('Pedido sem preferência de pagamento.');
+  const preferencia = await new Preference(mp).get({ preferenceId: pedido.idPreferencia });
+  validarPagamentoRecebido(pedido, pagamentoMp, preferencia.collector_id);
+
+  const pedidoSincronizado = await registrarPagamento({
     pedidoId: pedido.id,
     nomeEvento: pedido.nomeEvento,
     idPagamentoMp: String(pagamentoMp.id),
@@ -806,18 +813,13 @@ export async function processarWebhookPagamento(idPagamentoMp: string) {
     respostaRaw: pagamentoMp as object,
   });
 
-  if (statusMapeado === "CANCELADO") {
+  if (statusMapeado === "CANCELADO" && pedidoSincronizado.status === 'CANCELADO' && pedidoSincronizado.idPagamento === String(pagamentoMp.id)) {
     await marcarSolicitacoesPendentesComoProcessadas(pedido.id);
   }
 
-  // Verifica virada de lote ao aprovar pagamento
-  if (statusMapeado === "APROVADO") {
-    await verificarLoteENotificar(pedido.nomeEvento, pedido.lote).catch((err) => {
-      console.error("Erro ao verificar lote:", err);
-    });
-  }
+  console.info('Pagamento sincronizado:', { idPedido: pedido.id, idPagamentoMp, status: pedidoSincronizado.status, aprovadoEm: pagamentoMp.date_approved });
 
-  return { idPedido: pedido.id, status: statusMapeado };
+  return { idPedido: pedido.id, status: pedidoSincronizado.status };
 }
 
 export async function processarWebhookPagamentoSimulado(params: {
@@ -856,7 +858,7 @@ export async function processarWebhookPagamentoSimulado(params: {
     simulated: true,
   };
 
-  await registrarPagamento({
+  const pedidoSincronizado = await registrarPagamento({
     pedidoId: pedido.id,
     nomeEvento: pedido.nomeEvento,
     idPagamentoMp: params.idPagamentoMp,
@@ -864,17 +866,11 @@ export async function processarWebhookPagamentoSimulado(params: {
     respostaRaw,
   });
 
-  if (statusMapeado === "CANCELADO") {
+  if (statusMapeado === "CANCELADO" && pedidoSincronizado.status === 'CANCELADO' && pedidoSincronizado.idPagamento === params.idPagamentoMp) {
     await marcarSolicitacoesPendentesComoProcessadas(pedido.id);
   }
 
-  if (statusMapeado === "APROVADO") {
-    await verificarLoteENotificar(pedido.nomeEvento, pedido.lote).catch((err) => {
-      console.error("Erro ao verificar lote:", err);
-    });
-  }
-
-  return { idPedido: pedido.id, status: statusMapeado };
+  return { idPedido: pedido.id, status: pedidoSincronizado.status };
 }
 
 async function registrarPagamento(params: {
@@ -888,6 +884,7 @@ async function registrarPagamento(params: {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${params.nomeEvento}))`;
 
     const pedidoAtual = await tx.pedido.findUniqueOrThrow({ where: { id: params.pedidoId } });
+    if (!aceitarAtualizacaoPagamento(pedidoAtual, params.idPagamentoMp, params.status)) return pedidoAtual;
     if (params.status === "APROVADO" && pedidoAtual.status !== "APROVADO" && pedidoAtual.codigoCupom) {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${pedidoAtual.codigoCupom}))`;
       const cupom = await tx.cupom.findUnique({ where: { codigo: pedidoAtual.codigoCupom } });
@@ -932,8 +929,54 @@ async function registrarPagamento(params: {
       },
     });
 
+    if (params.status === 'APROVADO') {
+      await enfileirarPagamento('COMPROVANTE', params.pedidoId, tx);
+    }
+
     return pedidoAtualizado;
   });
+}
+
+export async function reconciliarPedidoPendente(idPedido: string) {
+  const pedido = await prisma.pedido.findUnique({ where: { id: idPedido } });
+  if (!pedido || pedido.status !== 'PENDENTE' || !pedido.referenciaExterna || !pedido.idPreferencia) return;
+  const busca = await new Payment(mp).search({ options: { external_reference: pedido.referenciaExterna, sort: 'date_created', criteria: 'desc', limit: 100 } });
+  const resultados = (busca.results ?? []).filter(p => p.external_reference === pedido.referenciaExterna);
+  const pagamento = resultados.find(p => p.status === 'approved')
+    ?? resultados.find(p => ['pending', 'in_process', 'authorized'].includes(p.status ?? ''))
+    ?? resultados[0];
+  const idPagamento = pagamento?.id ?? pedido.idPagamento;
+  if (idPagamento) await processarWebhookPagamento(String(idPagamento));
+  const atual = await prisma.pedido.findUnique({ where: { id: idPedido }, select: { status: true } });
+  if (atual?.status === 'PENDENTE') throw new Error('Aguardando aprovação no Mercado Pago.');
+}
+
+export async function processarComprovanteConfirmado(idPedido: string) {
+  const pedido = await prisma.pedido.findUnique({ where: { id: idPedido } });
+  if (!pedido || pedido.status !== 'APROVADO' || !pedido.numeroInscricao) return;
+  // Relatórios têm sua própria recuperação periódica e não impedem o comprovante.
+  // Verifica virada de lote ao aprovar pagamento
+  await verificarLoteENotificar(pedido.nomeEvento, pedido.lote).catch(error => console.error('Erro no relatório de lote:', error));
+  if (pedido.comprovanteEnviadoEm || !pedido.email) return;
+  const reserva = new Date();
+  const reservado = await prisma.pedido.updateMany({
+    where: { id: idPedido, comprovanteEnviadoEm: null, OR: [{ comprovanteReservadoEm: null }, { comprovanteReservadoEm: { lt: new Date(Date.now() - 10 * 60_000) } }] },
+    data: { comprovanteReservadoEm: reserva },
+  });
+  if (!reservado.count) throw new Error('Comprovante reservado por outro processamento.');
+  try {
+    const pagamento = await prisma.pagamento.findFirst({ where: { idPedido, status: 'APROVADO' }, orderBy: { criadoEm: 'asc' } });
+    await enviarComprovanteInscricao({
+      ...pedido, email: pedido.email, numeroInscricao: pedido.numeroInscricao,
+      lote: await obterDescricaoKitComprovante(pedido.nomeEvento, pedido.lote),
+      taxaServico: Math.max(0, Math.round((pedido.total - pedido.valorIngresso + pedido.descontoCupom) * 100) / 100),
+      confirmadoEm: pagamento?.criadoEm ?? pedido.criadoEm,
+    });
+    await prisma.pedido.updateMany({ where: { id: idPedido, comprovanteReservadoEm: reserva }, data: { comprovanteEnviadoEm: new Date(), comprovanteReservadoEm: null } });
+  } catch (error) {
+    await prisma.pedido.updateMany({ where: { id: idPedido, comprovanteReservadoEm: reserva }, data: { comprovanteReservadoEm: null } });
+    throw error;
+  }
 }
 
 async function executarTransacaoComTentativa<T>(operacao: () => Promise<T>): Promise<T> {
@@ -996,6 +1039,10 @@ export async function consultarPedidosPorCpf(cpf: string, email: string) {
       },
     },
   });
+
+  for (const pedido of pedidos.filter(p => p.status === 'PENDENTE').slice(0, 10)) {
+    await solicitarReconciliacao(pedido.id);
+  }
 
   return pedidos
     .filter((pedido) => credenciaisClienteCorrespondem(pedido, cpf, emailNormalizado))
