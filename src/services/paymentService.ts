@@ -30,7 +30,7 @@ import {
 import { validarElegibilidadeCupom } from "./couponRules.js";
 import { filaCheckout } from "./checkoutQueue.js";
 import { CheckoutPagamentoIndisponivelError } from "./paymentErrors.js";
-import { aceitarAtualizacaoPagamento, validarPagamentoRecebido } from './paymentSyncRules.js';
+import { aceitarAtualizacaoPagamento, validarPagamentoRecebido, intervaloReconciliacaoPendente } from './paymentSyncRules.js';
 import { enfileirarPagamento, solicitarReconciliacao } from './paymentQueue.js';
 import { enviarComprovanteInscricao } from './emailService.js';
 import { loadCatalogLot, resolveCatalogCheckout, reserveCatalogCategory } from './catalogService.js';
@@ -948,7 +948,11 @@ export async function reconciliarPedidoPendente(idPedido: string) {
   const idPagamento = pagamento?.id ?? pedido.idPagamento;
   if (idPagamento) await processarWebhookPagamento(String(idPagamento));
   const atual = await prisma.pedido.findUnique({ where: { id: idPedido }, select: { status: true } });
-  if (atual?.status === 'PENDENTE') throw new Error('Aguardando aprovação no Mercado Pago.');
+  if (atual?.status === 'PENDENTE') {
+    const intervalo = intervaloReconciliacaoPendente(pedido.criadoEm, Boolean(idPagamento));
+    if (intervalo !== null) return { repetirEmSegundos: intervalo };
+    console.info('Reconciliação automática encerrada por idade; pedido preservado:', { idPedido });
+  }
 }
 
 export async function processarComprovanteConfirmado(idPedido: string) {
