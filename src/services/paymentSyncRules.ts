@@ -23,4 +23,15 @@ export function atrasoNovaTentativa(tentativas: number) {
   return Math.min(300, 5 * 2 ** Math.min(tentativas, 6));
 }
 
+export function intervaloReconciliacaoPendente(criadoEm: Date, possuiPagamento: boolean, agora = Date.now()): number | null {
+  const idade = Math.max(0, agora - criadoEm.getTime());
+  if (!Number.isFinite(idade)) throw new Error('Data do pedido inválida para reconciliação.');
+  // Encerrar a consulta automática não altera o pedido ou impede um webhook futuro.
+  if (idade >= 30 * 86400_000) return null;
+  if (idade < 3600_000) return 30;
+  if (possuiPagamento || idade < 86400_000) return 300;
+  if (idade < 7 * 86400_000) return 3600;
+  return 21600;
+}
+
 export const REFERENCIA_PEDIDO = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;

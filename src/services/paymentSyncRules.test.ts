@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { aceitarAtualizacaoPagamento, atrasoNovaTentativa, validarPagamentoRecebido } from './paymentSyncRules.js';
+import { aceitarAtualizacaoPagamento, atrasoNovaTentativa, validarPagamentoRecebido, intervaloReconciliacaoPendente } from './paymentSyncRules.js';
 
 test('eventos atrasados e outras tentativas não desfazem inscrição aprovada', () => {
   const atual = { status: 'APROVADO' as const, idPagamento: '123' };
@@ -32,4 +32,17 @@ test('novas tentativas usam espera crescente limitada a cinco minutos', () => {
   assert.equal(atrasoNovaTentativa(0), 5);
   assert.equal(atrasoNovaTentativa(1), 10);
   assert.equal(atrasoNovaTentativa(30), 300);
+});
+
+test('checkout sem pagamento reduz frequência conforme a idade e encerra em 30 dias', () => {
+  const agora = Date.parse('2026-12-06T12:00:00Z');
+  const intervalo = (idade: number, possuiPagamento = false) => intervaloReconciliacaoPendente(new Date(agora - idade), possuiPagamento, agora);
+  assert.equal(intervalo(0), 30);
+  assert.equal(intervalo(3600_000), 300);
+  assert.equal(intervalo(86400_000), 3600);
+  assert.equal(intervalo(7 * 86400_000), 21600);
+  assert.equal(intervalo(30 * 86400_000), null);
+  assert.equal(intervalo(31 * 86400_000, true), null);
+  assert.equal(intervalo(7 * 86400_000, true), 300);
+  assert.throws(() => intervaloReconciliacaoPendente(new Date('invalid'), false), /Data/);
 });

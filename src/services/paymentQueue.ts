@@ -6,6 +6,7 @@ import { atrasoNovaTentativa } from './paymentSyncRules.js';
 export type TipoTarefaPagamento = 'PAGAMENTO' | 'RECONCILIAR' | 'COMPROVANTE';
 type Client = Pick<Prisma.TransactionClient, '$executeRaw'>;
 type Job = { chave: string; tipo: TipoTarefaPagamento; recurso: string; revisao: number; tentativas: number; token: string };
+export type ReagendamentoPagamento = { repetirEmSegundos: number };
 
 export async function enfileirarPagamento(tipo: TipoTarefaPagamento, recurso: string, client: Client = prisma, novoEvento = false) {
   const chave = `${tipo}:${recurso}`;
@@ -23,7 +24,7 @@ export async function solicitarReconciliacao(idPedido: string) {
     ON CONFLICT (chave) DO UPDATE SET disponivel_em = LEAST(fila_pagamentos.disponivel_em, NOW() + INTERVAL '10 seconds')`;
 }
 
-export async function executarTarefaPagamento(tipos: TipoTarefaPagamento[], processar: (job: Job) => Promise<void>) {
+export async function executarTarefaPagamento(tipos: TipoTarefaPagamento[], processar: (job: Job) => Promise<void | ReagendamentoPagamento>) {
   const token = randomUUID();
   const jobs = await prisma.$queryRaw<Job[]>`UPDATE fila_pagamentos SET token = ${token}, bloqueado_ate = NOW() + INTERVAL '5 minutes'
     WHERE chave = (SELECT chave FROM fila_pagamentos WHERE tipo = ANY(${tipos}::text[]) AND disponivel_em <= NOW()
@@ -32,8 +33,17 @@ export async function executarTarefaPagamento(tipos: TipoTarefaPagamento[], proc
   const job = jobs[0];
   if (!job) return false;
   try {
-    await processar(job);
-    await prisma.$executeRaw`DELETE FROM fila_pagamentos WHERE chave = ${job.chave} AND token = ${token} AND revisao = ${job.revisao}`;
+    const resultado = await processar(job);
+    if (resultado) {
+      const atraso = resultado.repetirEmSegundos;
+      if (!Number.isFinite(atraso) || atraso <= 0) throw new Error('Intervalo de reconciliação inválido.');
+      // Aguardar pagamento é operação normal: não acumula falhas técnicas.
+      await prisma.$executeRaw`UPDATE fila_pagamentos SET tentativas = 0, ultimo_erro = NULL,
+        disponivel_em = NOW() + ${atraso} * INTERVAL '1 second'
+        WHERE chave = ${job.chave} AND token = ${token} AND revisao = ${job.revisao}`;
+    } else {
+      await prisma.$executeRaw`DELETE FROM fila_pagamentos WHERE chave = ${job.chave} AND token = ${token} AND revisao = ${job.revisao}`;
+    }
     // Outro webhook pode ter chegado enquanto o recurso era consultado.
     await prisma.$executeRaw`UPDATE fila_pagamentos SET token = NULL, bloqueado_ate = NULL WHERE chave = ${job.chave} AND token = ${token}`;
   } catch (error) {

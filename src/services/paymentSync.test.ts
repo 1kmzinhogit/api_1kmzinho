@@ -23,7 +23,7 @@ const { executarTarefaPagamento } = await import('./paymentQueue.js');
 afterEach(() => mock.restoreAll());
 
 const idPedido = '11111111-1111-4111-8111-111111111111';
-const pedidoBase = { id: idPedido, referenciaExterna: idPedido, status: 'PENDENTE', idPagamento: null, idPreferencia: 'preference-1', nomeEvento: 'Corrida', lote: 'Lote 1', total: 35.3, codigoCupom: null, numeroInscricao: null };
+const pedidoBase = { id: idPedido, referenciaExterna: idPedido, status: 'PENDENTE', idPagamento: null, idPreferencia: 'preference-1', nomeEvento: 'Corrida', lote: 'Lote 1', total: 35.3, codigoCupom: null, numeroInscricao: null, criadoEm: new Date() };
 const pagamentoBase = { id: 123, external_reference: idPedido, status: 'approved', transaction_amount: 35.3, currency_id: 'BRL', collector_id: 456 };
 
 function resposta() {
@@ -157,4 +157,46 @@ test('falha no worker mantém tarefa com nova tentativa e sem apagar o evento', 
   assert.ok(String(writes[0][0]).includes('tentativas = tentativas + 1'));
   assert.ok(!String(writes[0][0]).includes('DELETE'));
   assert.ok(writes[0].includes('Timeout do provedor'));
+});
+
+test('pendência normal reagenda sem lançar erro ou alterar o pedido', async () => {
+  mock.method(prisma.pedido, 'findUnique', async () => ({ ...pedidoBase }));
+  mock.method(Payment.prototype, 'search', async () => ({ results: [] }));
+  const transaction = mock.method(prisma, '$transaction', async () => { throw new Error('Confirmação indevida'); });
+  assert.deepEqual(await reconciliarPedidoPendente(idPedido), { repetirEmSegundos: 30 });
+  assert.equal(transaction.mock.callCount(), 0);
+});
+
+test('pedido antigo sem aprovação encerra a tarefa, preservando o pedido', async () => {
+  mock.method(prisma.pedido, 'findUnique', async () => ({ ...pedidoBase, criadoEm: new Date(Date.now() - 31 * 86400_000) }));
+  const search = mock.method(Payment.prototype, 'search', async () => ({ results: [] }));
+  const transaction = mock.method(prisma, '$transaction', async () => { throw new Error('Alteração indevida'); });
+  assert.equal(await reconciliarPedidoPendente(idPedido), undefined);
+  assert.equal(search.mock.callCount(), 1, 'consulta manual ainda verifica pagamentos antigos');
+  assert.equal(transaction.mock.callCount(), 0);
+});
+
+test('aprovação encontrada em pedido antigo é processada antes do encerramento por idade', async () => {
+  let reads = 0;
+  mock.method(prisma.pedido, 'findUnique', async () => ({ ...pedidoBase, criadoEm: new Date(Date.now() - 31 * 86400_000), ...(++reads > 1 ? { status: 'APROVADO' } : {}) }));
+  mock.method(Payment.prototype, 'search', async () => ({ results: [{ id: '123', external_reference: idPedido, status: 'approved' }] }));
+  mock.method(Payment.prototype, 'get', async () => ({ ...pagamentoBase }));
+  mock.method(Preference.prototype, 'get', async () => ({ collector_id: 456 }));
+  const transaction = mock.method(prisma, '$transaction', async () => ({ status: 'APROVADO', idPagamento: '123' }));
+  assert.equal(await reconciliarPedidoPendente(idPedido), undefined);
+  assert.equal(transaction.mock.callCount(), 1);
+});
+
+test('worker limpa falhas antigas na pendência normal, mantém revisão e não registra erro', async () => {
+  mock.method(prisma, '$queryRaw', async () => [{ chave: `RECONCILIAR:${idPedido}`, recurso: idPedido, tipo: 'RECONCILIAR', revisao: 2, tentativas: 7 }]);
+  const writes: unknown[][] = [];
+  mock.method(prisma, '$executeRaw', async (...args: unknown[]) => { writes.push(args); return 1; });
+  const errorLog = mock.method(console, 'error', () => {});
+  await executarTarefaPagamento(['RECONCILIAR'], async () => ({ repetirEmSegundos: 21600 }));
+  assert.equal(errorLog.mock.callCount(), 0);
+  assert.equal(writes.length, 2);
+  assert.ok(String(writes[0][0]).includes('tentativas = 0, ultimo_erro = NULL'));
+  assert.ok(String(writes[0][0]).includes('AND revisao ='));
+  assert.ok(writes[0].includes(21600));
+  assert.ok(!writes.some(args => String(args[0]).includes('DELETE')));
 });
