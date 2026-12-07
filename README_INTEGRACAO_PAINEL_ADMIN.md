@@ -4,6 +4,10 @@ Este documento é para o projeto React do painel. O painel consome esta API; ele
 
 ## Conferência de pagamentos e horários
 
+O cliente Prisma da API usa até três conexões por processo, respeitando limites menores já configurados em `DATABASE_URL`. Consultas excedentes aguardam na fila FIFO nativa por até vinte segundos; transações também podem esperar até vinte segundos para iniciar. A fila persistente `fila_pagamentos` mantém as tarefas de pagamento e suas novas tentativas. Não há outra fila de aplicação.
+
+Esse limite é aplicado no código, sem precisar editar senhas ou trocar o modo/porta do Supabase. Após publicar, reinicie/reimplante a API para encerrar o pool antigo. Cada processo/instância tem seu próprio pool: serviços adicionais e processos locais continuam compartilhando o limite total do banco. `DIRECT_URL` permanece reservado às ferramentas de banco. Nenhuma migração é necessária para este ajuste de conexões.
+
 Antes de publicar esta versão da API, execute `npm run pagamentos:precisao:migrar` no ambiente com o banco correto, depois `npx prisma generate` e `npm run build`. A migração é aditiva e pode ser repetida: preserva criação/status dos pedidos e recupera a primeira aprovação válida já salva nas respostas do Mercado Pago. Não envia e-mails.
 
 Os pedidos retornados na lista e no detalhe incluem:
