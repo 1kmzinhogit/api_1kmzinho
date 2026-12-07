@@ -1,5 +1,28 @@
 export type PaymentStatus = 'PENDENTE' | 'APROVADO' | 'REJEITADO' | 'CANCELADO';
 
+export function dataAprovacaoPagamento(resposta: unknown): Date | null {
+  if (!resposta || typeof resposta !== 'object' || !('date_approved' in resposta)) return null;
+  const valor = resposta.date_approved;
+  if (typeof valor !== 'string' || !/^\d{4}-\d{2}-\d{2}T.*(Z|[+-]\d{2}:\d{2})$/.test(valor)) return null;
+  const data = new Date(valor);
+  return Number.isFinite(data.getTime()) ? data : null;
+}
+
+export function obterDataPagamento(
+  pedido: { status: string; criadoEm: Date; aprovadoEm?: Date | null },
+  pagamentos: Array<{ status?: string; criadoEm: Date; respostaRaw?: unknown }> = [],
+) {
+  const confirmados = pagamentos.filter(p => p.status === 'APROVADO' || p.status === 'CANCELADO');
+  const datas = confirmados.map(p => dataAprovacaoPagamento(p.respostaRaw)).filter((d): d is Date => d !== null);
+  const aprovadoEm = pedido.aprovadoEm ?? (datas.length ? new Date(Math.min(...datas.map(d => d.getTime()))) : null);
+  const estimada = pedido.status === 'APROVADO' && !aprovadoEm;
+  const registros = confirmados.filter(p => p.status === 'APROVADO').map(p => p.criadoEm.getTime());
+  return {
+    dataPagamento: aprovadoEm ?? (estimada ? registros.length ? new Date(Math.min(...registros)) : pedido.criadoEm : null),
+    dataPagamentoEstimada: estimada,
+  };
+}
+
 // Atrasos e tentativas diferentes não podem desfazer uma compra já confirmada.
 export function aceitarAtualizacaoPagamento(atual: { status: PaymentStatus; idPagamento: string | null }, id: string, status: PaymentStatus) {
   if (atual.idPagamento && atual.idPagamento !== id && atual.status === 'APROVADO') return false;

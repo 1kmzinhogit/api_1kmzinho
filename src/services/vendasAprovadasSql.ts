@@ -5,12 +5,11 @@ export function vendasAprovadasSql(nomeEvento?: string | null) {
   return Prisma.sql`
     SELECT p.id, p.codigo_pedido, p.nome_pessoa, p.nome_evento, p.lote, p.distancia,
       p.total, p.valor_ingresso,
-      COALESCE(pg.aprovado_em, pg.registrado_em, p.criado_em AT TIME ZONE 'UTC') AS aprovado_em,
-      pg.aprovado_em IS NULL AS data_estimada
+      COALESCE(p.aprovado_em, pg.registrado_em, p.criado_em AT TIME ZONE 'UTC') AS aprovado_em,
+      p.aprovado_em IS NULL AS data_estimada
     FROM pedidos p
     LEFT JOIN LATERAL (
-      SELECT MIN(NULLIF(resposta_raw->>'date_approved', '')::timestamptz) AS aprovado_em,
-        MIN(criado_em AT TIME ZONE 'UTC') AS registrado_em
+      SELECT MIN(criado_em AT TIME ZONE 'UTC') AS registrado_em
       FROM pagamentos WHERE id_pedido = p.id AND status = 'APROVADO'
     ) pg ON TRUE
     WHERE p.status = 'APROVADO'

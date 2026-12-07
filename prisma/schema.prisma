@@ -110,6 +110,10 @@ model Pedido {
   numeroInscricao Int?     @map("numero_inscricao")
   comprovanteEnviadoEm DateTime? @map("comprovante_enviado_em")
   comprovanteReservadoEm DateTime? @map("comprovante_reservado_em")
+  aprovadoEm DateTime? @map("aprovado_em") @db.Timestamptz()
+  pagamentoVerificadoEm DateTime? @map("pagamento_verificado_em") @db.Timestamptz()
+  pagamentoSincronizadoEm DateTime? @map("pagamento_sincronizado_em") @db.Timestamptz()
+  resultadoVerificacaoPagamento String? @map("resultado_verificacao_pagamento")
 
   criadoEm     DateTime @default(now()) @map("criado_em")
   atualizadoEm DateTime @updatedAt @map("atualizado_em")

@@ -1,25 +1,30 @@
 import assert from 'node:assert/strict';
-import { test, mock, afterEach } from 'node:test';
+import { test, mock, beforeEach, afterEach } from 'node:test';
 import type { Request, Response } from 'express';
+import type { AddressInfo } from 'node:net';
 
 // As credenciais reais nunca são usadas por estes testes.
 process.env.NODE_ENV = 'test';
 process.env.DATABASE_URL = 'postgresql://test:test@127.0.0.1:1/test';
 process.env.DIRECT_URL = process.env.DATABASE_URL;
 process.env.MP_ACCESS_TOKEN = 'TEST-payment-sync';
+process.env.ADMIN_SECRET_KEY = 'local-payment-sync-test-session';
+process.env.ADMIN_AUTH_ENABLED = 'true';
 // Instala um cliente falso antes de carregar os serviços; nenhuma conexão é criada.
 global.prismaGlobal = {
-  pedido: { findUnique: async () => { throw new Error('Leitura não simulada'); } },
+  pedido: { findUnique: async () => { throw new Error('Leitura não simulada'); }, updateMany: async () => ({ count: 1 }) },
   $executeRaw: async () => { throw new Error('Escrita não simulada'); },
   $queryRaw: async () => { throw new Error('Consulta não simulada'); },
   $transaction: async () => { throw new Error('Transação não simulada'); },
 } as unknown as import('@prisma/client').PrismaClient;
 const { prisma } = await import('../config/db.js');
-const { Payment, Preference } = await import('mercadopago');
-const { processarWebhookPagamento, reconciliarPedidoPendente } = await import('./paymentService.js');
+const { MerchantOrder, Payment, Preference } = await import('mercadopago');
+const { processarWebhookPagamento, reconciliarPedidoPendente, verificarPagamentoPedido } = await import('./paymentService.js');
 const { handleWebhook } = await import('../webhooks/mercadoPago.js');
 const { consultarStatusPagamento } = await import('../controllers/paymentStatusController.js');
 const { executarTarefaPagamento } = await import('./paymentQueue.js');
+const { obterPedidoAdmin } = await import('../controllers/adminPedidoController.js');
+beforeEach(() => { mock.method(MerchantOrder.prototype, 'search', async () => ({ elements: [], total: 0 })); });
 afterEach(() => mock.restoreAll());
 
 const idPedido = '11111111-1111-4111-8111-111111111111';
@@ -63,7 +68,7 @@ test('falha ao persistir webhook retorna 500 para permitir reentrega', async () 
   assert.equal(state.code, 500);
 });
 
-test('aprovação repetida preserva número e enfileira comprovante dentro da transação', async () => {
+test('aprovação repetida preserva número e data sem reenviar comprovante histórico', async () => {
   let atual: any = { ...pedidoBase };
   const writes: unknown[][] = [];
   const tx = {
@@ -77,18 +82,22 @@ test('aprovação repetida preserva número e enfileira comprovante dentro da tr
   };
   mock.method(prisma.pedido, 'findUnique', async () => atual);
   mock.method(prisma, '$transaction', async (fn: any) => fn(tx));
-  const payment = mock.method(Payment.prototype, 'get', async () => ({ ...pagamentoBase }));
+  const payment = mock.method(Payment.prototype, 'get', async () => ({ ...pagamentoBase, date_approved: '2026-12-07T15:00:00-03:00' }));
   mock.method(Preference.prototype, 'get', async () => ({ collector_id: 456 }));
   await processarWebhookPagamento('123');
   await processarWebhookPagamento('123');
   assert.equal(atual.status, 'APROVADO');
   assert.equal(atual.numeroInscricao, 8);
-  assert.equal(writes.filter(args => String(args[0]).includes('INSERT INTO fila_pagamentos')).length, 2);
-  payment.mock.mockImplementation(async () => ({ ...pagamentoBase, status: 'pending' }));
+  assert.equal(writes.filter(args => String(args[0]).includes('INSERT INTO fila_pagamentos')).length, 1);
+  assert.equal(atual.aprovadoEm.toISOString(), '2026-12-07T18:00:00.000Z');
+  assert.ok(atual.pagamentoSincronizadoEm instanceof Date);
+  assert.equal(atual.resultadoVerificacaoPagamento, 'APROVADO');
+  payment.mock.mockImplementation(async () => ({ ...pagamentoBase, status: 'pending', date_approved: '2026-12-07T15:00:00-03:00' }));
   const resultado = await processarWebhookPagamento('123');
   assert.equal(resultado.status, 'APROVADO');
   assert.equal(atual.numeroInscricao, 8);
-  assert.equal(writes.filter(args => String(args[0]).includes('INSERT INTO fila_pagamentos')).length, 2);
+  assert.equal(writes.filter(args => String(args[0]).includes('INSERT INTO fila_pagamentos')).length, 1);
+  assert.equal(atual.aprovadoEm.toISOString(), '2026-12-07T18:00:00.000Z');
 });
 
 test('cancelamento de outra tentativa não marca reembolso da compra aprovada como processado', async () => {
@@ -159,7 +168,7 @@ test('falha no worker mantém tarefa com nova tentativa e sem apagar o evento', 
   assert.ok(writes[0].includes('Timeout do provedor'));
 });
 
-test('pendência normal reagenda sem lançar erro ou alterar o pedido', async () => {
+test('pendência normal reagenda sem lançar erro ou alterar o status financeiro', async () => {
   mock.method(prisma.pedido, 'findUnique', async () => ({ ...pedidoBase }));
   mock.method(Payment.prototype, 'search', async () => ({ results: [] }));
   const transaction = mock.method(prisma, '$transaction', async () => { throw new Error('Confirmação indevida'); });
@@ -199,4 +208,129 @@ test('worker limpa falhas antigas na pendência normal, mantém revisão e não 
   assert.ok(String(writes[0][0]).includes('AND revisao ='));
   assert.ok(writes[0].includes(21600));
   assert.ok(!writes.some(args => String(args[0]).includes('DELETE')));
+});
+
+test('busca percorre páginas e encontra aprovação ausente da primeira', async () => {
+  mock.method(prisma.pedido, 'findUnique', async () => ({ ...pedidoBase }));
+  const search = mock.method(Payment.prototype, 'search', async ({ options }: any) => options.offset === 0
+    ? { results: [{ id: '456', status: 'rejected', external_reference: idPedido }], paging: { total: 2 } }
+    : { results: [{ id: '123', status: 'approved', external_reference: idPedido }], paging: { total: 2 } });
+  const get = mock.method(Payment.prototype, 'get', async () => ({ ...pagamentoBase }));
+  mock.method(Preference.prototype, 'get', async () => ({ collector_id: 456 }));
+  mock.method(prisma, '$transaction', async () => ({ status: 'APROVADO', idPagamento: '123' }));
+  assert.deepEqual(await verificarPagamentoPedido(idPedido), { resultadoVerificacaoPagamento: 'APROVADO' });
+  assert.equal(search.mock.callCount(), 2);
+  assert.deepEqual(get.mock.calls[0].arguments[0], { id: '123' });
+});
+
+test('pagamento conhecido é consultado diretamente, inclusive fora da janela de pesquisa', async () => {
+  let idPagamento: string | null = '123';
+  mock.method(prisma.pedido, 'findUnique', async () => ({ ...pedidoBase, status: 'APROVADO', idPagamento, pagamentos: [{ idPagamentoMp: '123', status: 'APROVADO' }] }));
+  const search = mock.method(Payment.prototype, 'search', async () => { throw new Error('Busca geral indevida'); });
+  mock.method(Payment.prototype, 'get', async () => ({ ...pagamentoBase }));
+  mock.method(Preference.prototype, 'get', async () => ({ collector_id: 456 }));
+  mock.method(prisma, '$transaction', async () => ({ status: 'APROVADO', idPagamento: '123' }));
+  await verificarPagamentoPedido(idPedido);
+  idPagamento = null;
+  await verificarPagamentoPedido(idPedido);
+  assert.equal(search.mock.callCount(), 0);
+});
+
+test('ID associado a outra referência é erro de verificação, sem confirmar outro pedido', async () => {
+  mock.method(prisma.pedido, 'findUnique', async () => ({ ...pedidoBase, idPagamento: '123' }));
+  mock.method(Payment.prototype, 'get', async () => ({ ...pagamentoBase, external_reference: 'outro-pedido' }));
+  const update = mock.method(prisma.pedido, 'updateMany', async () => ({ count: 1 }));
+  const transaction = mock.method(prisma, '$transaction', async () => { throw new Error('Confirmação indevida'); });
+  await assert.rejects(verificarPagamentoPedido(idPedido), /Referência/);
+  assert.equal(update.mock.calls[0].arguments[0]!.data?.resultadoVerificacaoPagamento, 'ERRO');
+  assert.equal(transaction.mock.callCount(), 0);
+});
+
+test('checkout recupera pagamento ausente da busca sem aceitar ordem de outro pedido', async () => {
+  mock.method(prisma.pedido, 'findUnique', async () => ({ ...pedidoBase }));
+  mock.method(Payment.prototype, 'search', async () => ({ results: [] }));
+  mock.method(MerchantOrder.prototype, 'search', async () => ({ total: 2, elements: [
+    { preference_id: 'preference-1', external_reference: 'outro-pedido', payments: [{ id: 999 }] },
+    { preference_id: 'preference-1', external_reference: idPedido, payments: [{ id: 123 }] },
+  ] }));
+  const get = mock.method(Payment.prototype, 'get', async () => ({ ...pagamentoBase }));
+  mock.method(Preference.prototype, 'get', async () => ({ collector_id: 456 }));
+  mock.method(prisma, '$transaction', async () => ({ status: 'APROVADO', idPagamento: '123' }));
+  await verificarPagamentoPedido(idPedido);
+  assert.ok(get.mock.calls.every(call => call.arguments[0]?.id === '123'));
+});
+
+test('ausência de pagamento registra consulta sem mudar status ou inventar aprovação', async () => {
+  const atualizadoEm = new Date('2026-12-07T18:00:00Z');
+  mock.method(prisma.pedido, 'findUnique', async () => ({ ...pedidoBase, atualizadoEm }));
+  mock.method(Payment.prototype, 'search', async () => ({ results: [] }));
+  const update = mock.method(prisma.pedido, 'updateMany', async () => ({ count: 1 }));
+  assert.deepEqual(await verificarPagamentoPedido(idPedido), { resultadoVerificacaoPagamento: 'NAO_LOCALIZADO' });
+  const data = update.mock.calls[0].arguments[0]!.data;
+  assert.equal(data?.resultadoVerificacaoPagamento, 'NAO_LOCALIZADO');
+  assert.equal(data?.status, undefined);
+  assert.equal(data?.aprovadoEm, undefined);
+  assert.equal(data?.criadoEm, undefined);
+  assert.equal(update.mock.calls[0].arguments[0]!.where?.atualizadoEm, atualizadoEm, 'consulta vazia não deve sobrescrever uma confirmação concorrente');
+});
+
+test('falha de consulta é diferente de pagamento ausente e não altera status financeiro', async () => {
+  mock.method(prisma.pedido, 'findUnique', async () => ({ ...pedidoBase }));
+  mock.method(Payment.prototype, 'search', async () => { throw new Error('Timeout do provedor'); });
+  const update = mock.method(prisma.pedido, 'updateMany', async () => ({ count: 1 }));
+  await assert.rejects(verificarPagamentoPedido(idPedido), /Timeout/);
+  const data = update.mock.calls[0].arguments[0]!.data;
+  assert.equal(data?.resultadoVerificacaoPagamento, 'ERRO');
+  assert.equal(data?.status, undefined);
+});
+
+test('alerta identifica três falhas consecutivas sem perder tarefa ou parar novas tentativas', async () => {
+  mock.method(prisma, '$queryRaw', async () => [{ chave: 'PAGAMENTO:123', recurso: '123', tipo: 'PAGAMENTO', revisao: 1, tentativas: 2 }]);
+  mock.method(prisma, '$executeRaw', async () => 1);
+  const log = mock.method(console, 'error', () => {});
+  await executarTarefaPagamento(['PAGAMENTO'], async () => { throw new Error('Timeout'); });
+  assert.match(String(log.mock.calls[0].arguments[0]), /ALERTA/);
+});
+
+test('detalhe administrativo expõe aprovação e estimativa sem expor a resposta bruta', async () => {
+  mock.method(prisma.pedido, 'findUnique', async () => ({ ...pedidoBase, status: 'APROVADO', pagamentos: [
+    { idPagamentoMp: '123', status: 'APROVADO', criadoEm: new Date('2026-12-07T19:00:00Z'), respostaRaw: { date_approved: '2026-12-07T15:00:01-03:00', payer: { email: 'privado@example.test' } } },
+  ] }));
+  const { state, res } = resposta();
+  await obterPedidoAdmin({ params: { id: idPedido } } as unknown as Request, res);
+  const body = state.body as any;
+  assert.equal(body.dataPagamento.toISOString(), '2026-12-07T18:00:01.000Z');
+  assert.equal(body.dataPagamentoEstimada, false);
+  assert.equal(body.pagamentos[0].respostaRaw, undefined);
+});
+
+test('conferência administrativa exige sessão, valida ID e retorna resultado da consulta', async () => {
+  const { app } = await import('../app.js');
+  const { criarCookieSessaoAdmin } = await import('./adminAuthService.js');
+  const server = app.listen(0, '127.0.0.1');
+  if (!server.listening) await new Promise<void>(resolve => server.once('listening', resolve));
+  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  let registro: any = { ...pedidoBase, pagamentos: [], itens: [], solicitacoesReembolso: [] };
+  mock.method(prisma.pedido, 'findUnique', async () => registro);
+  mock.method(prisma.pedido, 'updateMany', async ({ data }: any) => { registro = { ...registro, ...data }; return { count: 1 }; });
+  mock.method(Payment.prototype, 'search', async () => ({ results: [] }));
+  const headers = { Cookie: criarCookieSessaoAdmin().cookie.split(';')[0]!, 'Content-Type': 'application/json' };
+  try {
+    const path = `/admin/pedidos/${idPedido}/verificar-pagamento`;
+    assert.equal((await fetch(`${origin}${path}`, { method: 'POST' })).status, 401);
+    assert.equal((await fetch(`${origin}/admin/pedidos/invalido/verificar-pagamento`, { method: 'POST', headers, body: '{}' })).status, 400);
+    const response = await fetch(`${origin}${path}`, { method: 'POST', headers, body: '{}' });
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.equal(body.status, 'PENDENTE');
+    assert.equal(body.resultadoVerificacaoPagamento, 'NAO_LOCALIZADO');
+    assert.ok(Number.isFinite(Date.parse(body.pagamentoVerificadoEm)));
+    mock.method(console, 'error', () => {});
+    mock.method(Payment.prototype, 'search', async () => { throw new Error('Timeout'); });
+    assert.equal((await fetch(`${origin}${path}`, { method: 'POST', headers, body: '{}' })).status, 502);
+    assert.equal(registro.resultadoVerificacaoPagamento, 'ERRO');
+    assert.equal(registro.status, 'PENDENTE');
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+  }
 });

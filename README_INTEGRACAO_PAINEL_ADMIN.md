@@ -2,6 +2,24 @@
 
 Este documento é para o projeto React do painel. O painel consome esta API; ele **não** deve acessar o Supabase diretamente.
 
+## Conferência de pagamentos e horários
+
+Antes de publicar esta versão da API, execute `npm run pagamentos:precisao:migrar` no ambiente com o banco correto, depois `npx prisma generate` e `npm run build`. A migração é aditiva e pode ser repetida: preserva criação/status dos pedidos e recupera a primeira aprovação válida já salva nas respostas do Mercado Pago. Não envia e-mails.
+
+Os pedidos retornados na lista e no detalhe incluem:
+
+- `aprovadoEm`: aprovação real informada pelo Mercado Pago, quando disponível.
+- `dataPagamento` e `dataPagamentoEstimada`: data usada no gerenciamento e indicação explícita de estimativa no histórico sem aprovação recuperável.
+- `pagamentoVerificadoEm`: última tentativa de consulta, incluindo falhas.
+- `pagamentoSincronizadoEm`: última atualização válida do pagamento no banco.
+- `resultadoVerificacaoPagamento`: `APROVADO`, `PENDENTE`, `REJEITADO`, `CANCELADO`, `NAO_LOCALIZADO` ou `ERRO`; `null` significa ainda não consultado.
+
+`POST /admin/pedidos/:id/verificar-pagamento`, corpo `{}`, exige a mesma sessão administrativa e devolve o detalhe atualizado. Erros: `400` para ID inválido, `404` para pedido inexistente, `502` para falha na consulta. Falha e ausência de resultados não aprovam nem cancelam pedidos. A confirmação continua validando referência, valor, moeda e recebedor.
+
+A checagem usa o ID conhecido, a referência com paginação e, se necessário, as ordens do checkout. Os pendentes recentes mantêm a recuperação automática existente. O histórico ainda não verificado é conferido em lotes de até dez pedidos por minuto, em fila separada; pagamentos conhecidos são revistos diariamente. Uma falha recebe novas tentativas e alerta no log após três falhas consecutivas. Compras já aprovadas não reenviam comprovantes nessa recuperação.
+
+A busca geral do Mercado Pago cobre os últimos doze meses. Para registros mais antigos, a recuperação depende da resposta já guardada e da disponibilidade de consulta por ID. Horários são enviados em ISO e o painel os exibe em `America/Sao_Paulo`, com segundos. Comprovantes permanecem com o formato anterior.
+
 ## Variável do React
 
 No `.env` do projeto React:

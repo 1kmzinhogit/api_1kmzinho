@@ -1,6 +1,26 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { aceitarAtualizacaoPagamento, atrasoNovaTentativa, validarPagamentoRecebido, intervaloReconciliacaoPendente } from './paymentSyncRules.js';
+import { aceitarAtualizacaoPagamento, atrasoNovaTentativa, dataAprovacaoPagamento, obterDataPagamento, validarPagamentoRecebido, intervaloReconciliacaoPendente } from './paymentSyncRules.js';
+
+test('aprovação usa o horário e fuso do provedor, independentemente da gravação local', () => {
+  const aprovadoEm = dataAprovacaoPagamento({ date_approved: '2026-12-01T23:59:58.123-03:00' });
+  assert.equal(aprovadoEm?.toISOString(), '2026-12-02T02:59:58.123Z');
+  const pedido = { status: 'APROVADO', criadoEm: new Date('2026-12-01T18:00:00Z') };
+  const pagamentos = [{ status: 'APROVADO', criadoEm: new Date('2026-12-02T03:30:00Z'), respostaRaw: { date_approved: '2026-12-01T23:59:58.123-03:00' } }];
+  assert.deepEqual(obterDataPagamento(pedido, pagamentos), { dataPagamento: aprovadoEm, dataPagamentoEstimada: false });
+  assert.deepEqual(obterDataPagamento({ ...pedido, aprovadoEm }, []), { dataPagamento: aprovadoEm, dataPagamentoEstimada: false });
+});
+
+test('histórico sem aprovação distingue estimativa de criação e pedido sem pagamento', () => {
+  const criadoEm = new Date('2026-12-01T18:00:00Z');
+  const registradoEm = new Date('2026-12-01T19:00:00Z');
+  for (const raw of [null, {}, { date_approved: '' }, { date_approved: 'inválido' }, { date_approved: '2026-12-01T18:00:00' }]) {
+    assert.equal(dataAprovacaoPagamento(raw), null);
+  }
+  assert.deepEqual(obterDataPagamento({ status: 'APROVADO', criadoEm }, [{ status: 'APROVADO', criadoEm: registradoEm }]), { dataPagamento: registradoEm, dataPagamentoEstimada: true });
+  assert.deepEqual(obterDataPagamento({ status: 'APROVADO', criadoEm }), { dataPagamento: criadoEm, dataPagamentoEstimada: true });
+  assert.deepEqual(obterDataPagamento({ status: 'PENDENTE', criadoEm }), { dataPagamento: null, dataPagamentoEstimada: false });
+});
 
 test('eventos atrasados e outras tentativas não desfazem inscrição aprovada', () => {
   const atual = { status: 'APROVADO' as const, idPagamento: '123' };

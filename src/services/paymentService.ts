@@ -1,4 +1,4 @@
-import { Payment, PaymentRefund, Preference } from "mercadopago";
+import { MerchantOrder, Payment, PaymentRefund, Preference } from "mercadopago";
 import { Prisma } from "@prisma/client";
 import { v4 as uuid } from "uuid";
 import { mp } from "../config/mercadoPago.js";
@@ -30,7 +30,7 @@ import {
 import { validarElegibilidadeCupom } from "./couponRules.js";
 import { filaCheckout } from "./checkoutQueue.js";
 import { CheckoutPagamentoIndisponivelError } from "./paymentErrors.js";
-import { aceitarAtualizacaoPagamento, validarPagamentoRecebido, intervaloReconciliacaoPendente } from './paymentSyncRules.js';
+import { aceitarAtualizacaoPagamento, dataAprovacaoPagamento, validarPagamentoRecebido, intervaloReconciliacaoPendente } from './paymentSyncRules.js';
 import { enfileirarPagamento, solicitarReconciliacao } from './paymentQueue.js';
 import { enviarComprovanteInscricao } from './emailService.js';
 import { loadCatalogLot, resolveCatalogCheckout, reserveCatalogCategory } from './catalogService.js';
@@ -783,6 +783,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 export async function processarWebhookPagamento(idPagamentoMp: string) {
   const clientePagamento = new Payment(mp);
   const pagamentoMp = await clientePagamento.get({ id: idPagamentoMp });
+  return sincronizarPagamentoMp(pagamentoMp);
+}
+
+async function sincronizarPagamentoMp(pagamentoMp: Awaited<ReturnType<Payment['get']>>) {
 
   const status = pagamentoMp.status;
   const referenciaExterna = pagamentoMp.external_reference;
@@ -817,7 +821,7 @@ export async function processarWebhookPagamento(idPagamentoMp: string) {
     await marcarSolicitacoesPendentesComoProcessadas(pedido.id);
   }
 
-  console.info('Pagamento sincronizado:', { idPedido: pedido.id, idPagamentoMp, status: pedidoSincronizado.status, aprovadoEm: pagamentoMp.date_approved });
+  console.info('Pagamento sincronizado:', { idPedido: pedido.id, idPagamentoMp: pagamentoMp.id, status: pedidoSincronizado.status, aprovadoEm: pagamentoMp.date_approved });
 
   return { idPedido: pedido.id, status: pedidoSincronizado.status };
 }
@@ -884,7 +888,9 @@ async function registrarPagamento(params: {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${params.nomeEvento}))`;
 
     const pedidoAtual = await tx.pedido.findUniqueOrThrow({ where: { id: params.pedidoId } });
-    if (!aceitarAtualizacaoPagamento(pedidoAtual, params.idPagamentoMp, params.status)) return pedidoAtual;
+    if (!aceitarAtualizacaoPagamento(pedidoAtual, params.idPagamentoMp, params.status)) {
+      return tx.pedido.update({ where: { id: params.pedidoId }, data: { pagamentoVerificadoEm: new Date(), resultadoVerificacaoPagamento: pedidoAtual.status } });
+    }
     if (params.status === "APROVADO" && pedidoAtual.status !== "APROVADO" && pedidoAtual.codigoCupom) {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${pedidoAtual.codigoCupom}))`;
       const cupom = await tx.cupom.findUnique({ where: { codigo: pedidoAtual.codigoCupom } });
@@ -909,11 +915,18 @@ async function registrarPagamento(params: {
       numeroInscricao = (ultimoPedido?.numeroInscricao ?? 0) + 1;
     }
 
+    const agora = new Date();
+    const dataAprovacao = dataAprovacaoPagamento(params.respostaRaw);
+    const registrarAprovacao = dataAprovacao && ['APROVADO', 'CANCELADO'].includes(params.status) && (!pedidoAtual.aprovadoEm || dataAprovacao < pedidoAtual.aprovadoEm);
     const pedidoAtualizado = await tx.pedido.update({
       where: { id: params.pedidoId },
       data: {
         status: params.status,
         idPagamento: params.idPagamentoMp,
+        pagamentoSincronizadoEm: agora,
+        pagamentoVerificadoEm: agora,
+        resultadoVerificacaoPagamento: params.status,
+        ...(registrarAprovacao ? { aprovadoEm: dataAprovacao } : {}),
         ...(numeroInscricao ? { numeroInscricao } : {}),
       },
     });
@@ -929,7 +942,7 @@ async function registrarPagamento(params: {
       },
     });
 
-    if (params.status === 'APROVADO') {
+    if (params.status === 'APROVADO' && pedidoAtual.status !== 'APROVADO') {
       await enfileirarPagamento('COMPROVANTE', params.pedidoId, tx);
     }
 
@@ -939,19 +952,74 @@ async function registrarPagamento(params: {
 
 export async function reconciliarPedidoPendente(idPedido: string) {
   const pedido = await prisma.pedido.findUnique({ where: { id: idPedido } });
-  if (!pedido || pedido.status !== 'PENDENTE' || !pedido.referenciaExterna || !pedido.idPreferencia) return;
-  const busca = await new Payment(mp).search({ options: { external_reference: pedido.referenciaExterna, sort: 'date_created', criteria: 'desc', limit: 100 } });
-  const resultados = (busca.results ?? []).filter(p => p.external_reference === pedido.referenciaExterna);
-  const pagamento = resultados.find(p => p.status === 'approved')
-    ?? resultados.find(p => ['pending', 'in_process', 'authorized'].includes(p.status ?? ''))
-    ?? resultados[0];
-  const idPagamento = pagamento?.id ?? pedido.idPagamento;
-  if (idPagamento) await processarWebhookPagamento(String(idPagamento));
+  if (!pedido || !pedido.referenciaExterna || !pedido.idPreferencia) return;
+  const resultado = await verificarPagamentoPedido(idPedido);
   const atual = await prisma.pedido.findUnique({ where: { id: idPedido }, select: { status: true } });
   if (atual?.status === 'PENDENTE') {
-    const intervalo = intervaloReconciliacaoPendente(pedido.criadoEm, Boolean(idPagamento));
+    const intervalo = intervaloReconciliacaoPendente(pedido.criadoEm, resultado.resultadoVerificacaoPagamento !== 'NAO_LOCALIZADO');
     if (intervalo !== null) return { repetirEmSegundos: intervalo };
     console.info('Reconciliação automática encerrada por idade; pedido preservado:', { idPedido });
+  }
+}
+
+export async function verificarPagamentoPedido(idPedido: string) {
+  const pedido = await prisma.pedido.findUnique({ where: { id: idPedido }, include: { pagamentos: { select: { idPagamentoMp: true, status: true }, orderBy: { criadoEm: 'desc' } } } });
+  if (!pedido) throw new Error('Pedido não encontrado.');
+  try {
+    if (!pedido.referenciaExterna || !pedido.idPreferencia) throw new Error('Pedido sem referência ou preferência de pagamento.');
+    const cliente = new Payment(mp);
+    const candidatos: Array<{ id?: string | number; status?: string; external_reference?: string }> = [];
+    let pagamentoDireto: Awaited<ReturnType<Payment['get']>> | undefined;
+    const idConhecido = pedido.idPagamento ?? pedido.pagamentos?.find(p => p.status === 'APROVADO')?.idPagamentoMp ?? pedido.pagamentos?.[0]?.idPagamentoMp;
+    if (idConhecido) {
+      try {
+        pagamentoDireto = await cliente.get({ id: idConhecido });
+        if (pagamentoDireto.external_reference !== pedido.referenciaExterna) throw new Error('Referência do pagamento divergente.');
+        candidatos.push(pagamentoDireto);
+      }
+      catch (error) { if ((error as { status?: number }).status !== 404) throw error; }
+    }
+    // Uma compra já confirmada deve ser conferida pelo seu próprio pagamento.
+    if (!candidatos.length || !['APROVADO', 'CANCELADO'].includes(pedido.status)) {
+      let offset = 0;
+      while (true) {
+        const busca = await cliente.search({ options: { external_reference: pedido.referenciaExterna, sort: 'date_created', criteria: 'desc', limit: 100, offset } });
+        const pagina = busca.results ?? [];
+        candidatos.push(...pagina.filter(p => p.external_reference === pedido.referenciaExterna));
+        offset += pagina.length;
+        if (!pagina.length || offset >= (busca.paging?.total ?? offset)) break;
+      }
+      if (!candidatos.length) {
+        const ordens = new MerchantOrder(mp);
+        let offset = 0;
+        while (true) {
+          const pagina = await ordens.search({ options: { preference_id: pedido.idPreferencia, limit: 100, offset } });
+          for (const ordem of pagina.elements ?? []) {
+            if (ordem.preference_id !== pedido.idPreferencia || ordem.external_reference !== pedido.referenciaExterna) continue;
+            for (const pagamento of ordem.payments ?? []) {
+              if (pagamento.id) candidatos.push(await cliente.get({ id: String(pagamento.id) }));
+            }
+          }
+          const proximo = pagina.next_offset ?? offset + (pagina.elements?.length ?? 0);
+          if (proximo <= offset || proximo >= pagina.total) break;
+          offset = proximo;
+        }
+      }
+    }
+    const correspondentes = candidatos.filter(p => p.external_reference === pedido.referenciaExterna);
+    const pagamento = correspondentes.find(p => p.status === 'approved')
+      ?? correspondentes.find(p => ['pending', 'in_process', 'authorized'].includes(p.status ?? ''))
+      ?? correspondentes[0];
+    if (pagamento?.id) {
+      const sincronizado = pagamentoDireto && String(pagamentoDireto.id) === String(pagamento.id)
+        ? await sincronizarPagamentoMp(pagamentoDireto) : await processarWebhookPagamento(String(pagamento.id));
+      return { resultadoVerificacaoPagamento: sincronizado.status };
+    }
+    await prisma.pedido.updateMany({ where: { id: idPedido, atualizadoEm: pedido.atualizadoEm }, data: { pagamentoVerificadoEm: new Date(), resultadoVerificacaoPagamento: 'NAO_LOCALIZADO' } });
+    return { resultadoVerificacaoPagamento: 'NAO_LOCALIZADO' };
+  } catch (error) {
+    await prisma.pedido.updateMany({ where: { id: idPedido, atualizadoEm: pedido.atualizadoEm }, data: { pagamentoVerificadoEm: new Date(), resultadoVerificacaoPagamento: 'ERRO' } });
+    throw error;
   }
 }
 

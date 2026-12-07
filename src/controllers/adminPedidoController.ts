@@ -1,6 +1,21 @@
 import { type Request, type Response } from "express";
 import { prisma } from "../config/db.js";
 import { validarExclusaoTeste } from "../services/adminPedidoRules.js";
+import { verificarPagamentoPedido } from "../services/paymentService.js";
+import { dataAprovacaoPagamento, obterDataPagamento, REFERENCIA_PEDIDO } from "../services/paymentSyncRules.js";
+
+export async function verificarPagamentoAdmin(req: Request, res: Response) {
+  const id = String(req.params.id);
+  if (!REFERENCIA_PEDIDO.test(id)) return res.status(400).json({ erro: 'ID do pedido inválido.' });
+  try {
+    await verificarPagamentoPedido(id);
+    return obterPedidoAdmin(req, res);
+  } catch (error) {
+    if (error instanceof Error && error.message === 'Pedido não encontrado.') return res.status(404).json({ erro: error.message });
+    console.error('Falha na conferência administrativa do pagamento:', { id });
+    return res.status(502).json({ erro: 'Não foi possível concluir a consulta ao Mercado Pago. Tente novamente.' });
+  }
+}
 
 export async function obterPedidoAdmin(req: Request, res: Response) {
   try {
@@ -8,12 +23,15 @@ export async function obterPedidoAdmin(req: Request, res: Response) {
       where: { id: String(req.params.id) },
       include: {
         itens: true,
-        pagamentos: { select: { id: true, idPagamentoMp: true, status: true, criadoEm: true } },
+        pagamentos: { select: { id: true, idPagamentoMp: true, status: true, criadoEm: true, respostaRaw: true } },
         solicitacoesReembolso: true,
       },
     });
     if (!pedido) return res.status(404).json({ erro: "Pedido não encontrado." });
-    return res.json(pedido);
+    return res.json({
+      ...pedido, ...obterDataPagamento(pedido, pedido.pagamentos),
+      pagamentos: pedido.pagamentos.map(({ respostaRaw, ...pagamento }) => ({ ...pagamento, aprovadoEm: dataAprovacaoPagamento(respostaRaw) })),
+    });
   } catch {
     return res.status(500).json({ erro: "Não foi possível carregar o pedido." });
   }
