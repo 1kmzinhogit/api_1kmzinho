@@ -4,6 +4,10 @@ Este documento é para o projeto React do painel. O painel consome esta API; ele
 
 ## Conferência de pagamentos e horários
 
+Se a fila rejeitar `CONFERIR` com SQLSTATE `23514`, execute `npm run pagamentos:fila:migrar` no ambiente do banco. A migração `20261207000001_fila_conferencia` amplia a restrição de tipos sem apagar tarefas ou alterar pagamentos. O comando completo `pagamentos:precisao:migrar` também inclui esta etapa. Não modifique migrações já aplicadas.
+
+O teste de integração `src/services/paymentQueueMigration.test.mjs` usa `TEST_DATABASE_URL` e cria apenas tabelas temporárias. Ele reproduz a rejeição no esquema antigo e verifica migração repetida, tarefas preservadas, inserção real de `CONFERIR` pelo serviço e rejeição de tipos inválidos. Sem essa variável, o teste é marcado como ignorado.
+
 O cliente Prisma da API usa até três conexões por processo, respeitando limites menores já configurados em `DATABASE_URL`. Consultas excedentes aguardam na fila FIFO nativa por até vinte segundos; transações também podem esperar até vinte segundos para iniciar. A fila persistente `fila_pagamentos` mantém as tarefas de pagamento e suas novas tentativas. Não há outra fila de aplicação.
 
 Esse limite é aplicado no código, sem precisar editar senhas ou trocar o modo/porta do Supabase. Após publicar, reinicie/reimplante a API para encerrar o pool antigo. Cada processo/instância tem seu próprio pool: serviços adicionais e processos locais continuam compartilhando o limite total do banco. `DIRECT_URL` permanece reservado às ferramentas de banco. Nenhuma migração é necessária para este ajuste de conexões.

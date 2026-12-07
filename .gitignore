@@ -27,6 +27,8 @@ coverage
 /prisma/schema.prisma
 !/prisma/migrations/20261207000000_precisao_pagamentos/
 !/prisma/migrations/20261207000000_precisao_pagamentos/migration.sql
+!/prisma/migrations/20261207000001_fila_conferencia/
+!/prisma/migrations/20261207000001_fila_conferencia/migration.sql
 !/prisma/migrations/20261205000001_catalogo_lixeira/
 !/prisma/migrations/20261205000001_catalogo_lixeira/migration.sql
 !/prisma/migrations/20261205000000_catalogo_novas_corridas/
