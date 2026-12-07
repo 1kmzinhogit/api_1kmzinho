@@ -2,6 +2,7 @@ import { limitesAprovacao, vendasAprovadasSql } from "./vendasAprovadasSql.js";
 import { type Prisma, type StatusPedido } from "@prisma/client";
 import { prisma } from "../config/db.js";
 import { listarStatusLotes } from "./paymentService.js";
+import { obterDataPagamento } from "./paymentSyncRules.js";
 
 type FiltrosDashboard = {
   nomeEvento?: string;
@@ -214,6 +215,8 @@ export async function listarPedidosDashboard(query: Record<string, unknown>) {
       skip: (pagina - 1) * limite,
       take: limite,
       select: {
+        aprovadoEm: true, pagamentoVerificadoEm: true, pagamentoSincronizadoEm: true, resultadoVerificacaoPagamento: true,
+        pagamentos: { where: { status: 'APROVADO' }, orderBy: { criadoEm: 'asc' }, take: 1, select: { status: true, criadoEm: true } },
         id: true, codigoPedido: true, numeroInscricao: true, status: true, nomePessoa: true,
         email: true, contato: true, nomeEvento: true, distancia: true, lote: true,
         categoria: true, equipe: true, numeroCamisa: true, corCamisa: true,
@@ -222,7 +225,10 @@ export async function listarPedidosDashboard(query: Record<string, unknown>) {
       },
     }),
   ]);
-  return { pagina, limite, total, totalPaginas: Math.ceil(total / limite), pedidos };
+  return {
+    pagina, limite, total, totalPaginas: Math.ceil(total / limite),
+    pedidos: pedidos.map(({ pagamentos, ...pedido }) => ({ ...pedido, ...obterDataPagamento(pedido, pagamentos) })),
+  };
 }
 
 function montarWhere(filtros: FiltrosDashboard): Prisma.PedidoWhereInput {

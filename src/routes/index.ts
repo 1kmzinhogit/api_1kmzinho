@@ -1,4 +1,4 @@
-import { obterPedidoAdmin, excluirPedidoTesteAdmin } from "../controllers/adminPedidoController.js";
+import { obterPedidoAdmin, excluirPedidoTesteAdmin, verificarPagamentoAdmin } from "../controllers/adminPedidoController.js";
 import { listarConfiguracaoEventos } from "../controllers/eventoAdminController.js";
 import { Router } from "express";
 import { consultarStatusPagamento } from '../controllers/paymentStatusController.js';
@@ -66,6 +66,7 @@ router.post("/admin/auth/logout", logoutAdmin);
 router.get("/admin/auth/session", sessaoAdmin);
 router.get("/admin/auth/sessao", sessaoAdmin);
 router.get("/admin/pedidos/:id", obterPedidoAdmin);
+router.post("/admin/pedidos/:id/verificar-pagamento", verificarPagamentoAdmin);
 router.delete("/admin/pedidos/:id/teste", excluirPedidoTesteAdmin);
 router.get("/admin/inscricoes", listarPedidosAdmin);
 router.get("/admin/dashboard/eventos", exigirSessaoAdmin, listarEventosAdmin);

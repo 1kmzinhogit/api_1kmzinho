@@ -1,9 +1,10 @@
 import { prisma } from "../config/db.js";
+import { obterDataPagamento } from "./paymentSyncRules.js";
 
 export async function gerarExcelKits(nomeEvento: string): Promise<Buffer> {
   const pedidos = await prisma.pedido.findMany({
     where: { nomeEvento, status: "APROVADO" },
-    include: { itens: true },
+    include: { itens: true, pagamentos: { where: { status: 'APROVADO' }, orderBy: { criadoEm: 'asc' }, take: 1, select: { status: true, criadoEm: true } } },
     orderBy: [{ lote: "asc" }, { nomePessoa: "asc" }],
   });
 
@@ -14,7 +15,7 @@ export async function gerarExcelKits(nomeEvento: string): Promise<Buffer> {
   const cabecalhos = [
     "Nº inscrição", "Nome completo", "CPF", "E-mail", "Contato", "Equipe",
     "Evento", "Distância", "Kit/lote", "Categoria", "Tamanho da camisa",
-    "Cor da camisa", "Itens", "Valor da inscrição", "Total pago", "Data da compra",
+    "Cor da camisa", "Itens", "Valor da inscrição", "Total pago", "Pedido criado em", "Pagamento aprovado em", "Data do pagamento estimada",
   ];
   const linhas = pedidos.map((pedido) => [
     pedido.numeroInscricao ?? "",
@@ -33,6 +34,8 @@ export async function gerarExcelKits(nomeEvento: string): Promise<Buffer> {
     pedido.valorIngresso,
     pedido.total,
     pedido.criadoEm.toISOString(),
+    obterDataPagamento(pedido, pedido.pagamentos).dataPagamento?.toISOString() ?? '',
+    obterDataPagamento(pedido, pedido.pagamentos).dataPagamentoEstimada ? 'Sim' : 'Não',
   ]);
 
   const xml = `<?xml version="1.0" encoding="UTF-8"?>

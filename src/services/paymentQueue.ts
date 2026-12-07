@@ -3,7 +3,7 @@ import type { Prisma } from '@prisma/client';
 import { prisma } from '../config/db.js';
 import { atrasoNovaTentativa } from './paymentSyncRules.js';
 
-export type TipoTarefaPagamento = 'PAGAMENTO' | 'RECONCILIAR' | 'COMPROVANTE';
+export type TipoTarefaPagamento = 'PAGAMENTO' | 'RECONCILIAR' | 'COMPROVANTE' | 'CONFERIR';
 type Client = Pick<Prisma.TransactionClient, '$executeRaw'>;
 type Job = { chave: string; tipo: TipoTarefaPagamento; recurso: string; revisao: number; tentativas: number; token: string };
 export type ReagendamentoPagamento = { repetirEmSegundos: number };
@@ -52,7 +52,7 @@ export async function executarTarefaPagamento(tipos: TipoTarefaPagamento[], proc
     await prisma.$executeRaw`UPDATE fila_pagamentos SET token = NULL, bloqueado_ate = NULL, tentativas = tentativas + 1,
       ultimo_erro = ${mensagem.slice(0, 500)}, disponivel_em = NOW() + ${atraso} * INTERVAL '1 second'
       WHERE chave = ${job.chave} AND token = ${token}`;
-    console.error('Falha na fila de pagamentos:', { chave: job.chave, tentativa: job.tentativas + 1, erro: mensagem });
+    console.error(job.tentativas >= 2 ? 'ALERTA: falhas repetidas na fila de pagamentos:' : 'Falha na fila de pagamentos:', { chave: job.chave, tentativa: job.tentativas + 1, erro: mensagem });
   }
   return true;
 }
