@@ -22,7 +22,7 @@ const { prisma } = await import('../config/db.js');
 const { app } = await import('../app.js');
 const { criarCookieSessaoAdmin } = await import('./adminAuthService.js');
 const { gerarComprovantePedidoCliente } = await import('./paymentService.js');
-const { EVENTO_TESTE_KITS, participantesTesteKits, CONFIRMACAO_REINICIAR_KITS } = await import('./kitDeliveryTestService.js');
+const { EVENTO_TESTE_KITS, participantesTesteKits, CONFIRMACAO_REINICIAR_KITS, informacoesTesteKits } = await import('./kitDeliveryTestService.js');
 const server = app.listen(0, '127.0.0.1');
 let origin: string;
 const id = '11111111-1111-4111-8111-111111111111';
@@ -178,7 +178,13 @@ test('evento fictício aparece apenas na lista administrativa de entrega', async
   const body = await events.json();
   const fake = body.eventos.find((event: { nomeEvento: string }) => event.nomeEvento === EVENTO_TESTE_KITS);
   assert.equal(fake.somentePainel, true);
-  assert.equal(fake.cpfsTeste.length, 16);
+  assert.equal(fake.cpfsTeste.length, 96);
+  assert.equal(fake.origemTeste, 'Desafio Silvetes 2027');
+  assert.equal(fake.totalParticipantesTeste, 96);
+  assert.deepEqual(fake.contagemStatusTeste, { APROVADO: 68, PENDENTE: 24, REJEITADO: 1, CANCELADO: 3 });
+  for (const example of fake.exemplosTeste) {
+    assert.equal(participantesTesteKits.find(order => order.cpf === example.cpf)?.status, example.status);
+  }
   const normal = await fetch(`${origin}/admin/dashboard/eventos`, { headers: headers() });
   assert.equal(normal.status, 200);
   assert.equal((await normal.json()).some((event: { nomeEvento: string }) => event.nomeEvento === EVENTO_TESTE_KITS), false);
@@ -193,7 +199,7 @@ test('consulta de teste usa apenas o armazenamento fictício e exige CPF complet
   const body = await response.json();
   assert.equal(body.total, 1);
   assert.equal(body.pedidos[0].somenteTeste, true);
-  assert.equal(body.pedidos[0].total, 0);
+  assert.equal(body.pedidos[0].total, participantesTesteKits[0]!.total);
   assert.equal(body.pedidos[0].kitEntregueEm, null);
   const missing = await fetch(`${origin}/admin/inscricoes?nomeEvento=${encodeURIComponent(EVENTO_TESTE_KITS)}`, { headers: headers() });
   assert.equal(missing.status, 400);
@@ -235,4 +241,24 @@ test('participante fictício não gera comprovante financeiro', async () => {
   const response = await fetch(`${origin}/admin/pedidos/${participantesTesteKits[0]!.id}/comprovante`, { headers: headers() });
   assert.equal(response.status, 409);
   assert.match((await response.json()).erro, /fictícios/);
+});
+
+test('cópia da Silvetes usa identidades fictícias, preserva volume e não inventa camisa', () => {
+  assert.equal(participantesTesteKits.length, 96);
+  assert.equal(new Set(participantesTesteKits.map(order => order.id)).size, 96);
+  assert.equal(new Set(participantesTesteKits.map(order => order.cpf)).size, 96);
+  assert.deepEqual(informacoesTesteKits.contagemStatusTeste, { APROVADO: 68, PENDENTE: 24, REJEITADO: 1, CANCELADO: 3 });
+  for (const order of participantesTesteKits) {
+    assert.match(order.nomePessoa, /^Participante Teste \d+$/);
+    assert.match(order.cpf, /^00000000\d{3}$/);
+    assert.match(order.codigoPedido, /^TESTE-SILVETES-/);
+    assert.equal(order.nomeEvento, EVENTO_TESTE_KITS);
+    assert.equal(order.email, null);
+    assert.equal(order.contato, 'Fictício');
+    assert.equal(Boolean(order.numeroCamisa), false);
+    assert.equal(order.somenteTeste, true);
+    assert.equal('idPagamento' in order, false);
+    assert.equal('referenciaExterna' in order, false);
+    assert.equal('kitEntregueEm' in order, false);
+  }
 });

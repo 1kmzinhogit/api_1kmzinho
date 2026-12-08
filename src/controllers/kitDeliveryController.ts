@@ -2,13 +2,13 @@ import type { Request, Response } from 'express';
 import { confirmarEntregaKit, EntregaKitError, validarIdPedidoKit } from '../services/kitDeliveryService.js';
 import { gerarComprovantePedidoAdmin } from '../services/paymentService.js';
 import { listarEventosDashboard } from '../services/adminDashboardService.js';
-import { EVENTO_TESTE_KITS, participanteTesteKit, participantesTesteKits, reiniciarTesteKits } from '../services/kitDeliveryTestService.js';
+import { EVENTO_TESTE_KITS, participanteTesteKit, participantesTesteKits, reiniciarTesteKits, informacoesTesteKits } from '../services/kitDeliveryTestService.js';
 
 export async function eventosEntregaKitAdmin(_req: Request, res: Response) {
   try {
     const eventos = await listarEventosDashboard();
     return res.json({ eventos: [...eventos, { nomeEvento: EVENTO_TESTE_KITS, lotes: [], somentePainel: true,
-      cpfsTeste: participantesTesteKits.map(order => order.cpf) }] });
+      cpfsTeste: participantesTesteKits.map(order => order.cpf), ...informacoesTesteKits }] });
   } catch (error) {
     console.error('Erro ao listar eventos de entrega:', error);
     return res.status(500).json({ erro: 'Não foi possível carregar os eventos de entrega.' });

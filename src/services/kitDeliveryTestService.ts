@@ -1,23 +1,35 @@
 import { Prisma } from '@prisma/client';
 import { prisma } from '../config/db.js';
 import { EntregaKitError } from './kitDeliveryRules.js';
+import { origemTesteKits, copiaTesteKitsEm, perfisTesteKits } from './kitDeliveryTestData.js';
 
 export const EVENTO_TESTE_KITS = 'TESTE INTERNO — Entrega de kits';
 export const CONFIRMACAO_REINICIAR_KITS = 'REINICIAR TESTE DE ENTREGA';
-export const participantesTesteKits = Array.from({ length: 16 }, (_, index) => {
-  const number = index + 1;
-  const status = number === 13 ? 'PENDENTE' : number === 14 ? 'REJEITADO' : number === 15 ? 'CANCELADO' : 'APROVADO';
-  return {
+let sequencialTeste = 0;
+export const participantesTesteKits = perfisTesteKits.flatMap(({ quantidade, ...profile }) => Array.from({ length: quantidade }, () => {
+  const number = ++sequencialTeste;
+  return { ...profile,
     id: `e17e6a00-0000-4000-8000-${String(number).padStart(12, '0')}`,
     cpf: String(number).padStart(11, '0'), nomePessoa: `Participante Teste ${String(number).padStart(2, '0')}`,
-    nomeEvento: EVENTO_TESTE_KITS, lote: 'Kit de teste', distancia: '5KM', categoria: 'MASCULINO',
-    codigoPedido: `TESTE-KIT-${number}`, numeroInscricao: status === 'APROVADO' ? number : null,
-    status, total: 0, valorIngresso: 0, criadoEm: new Date('2026-12-08T12:00:00Z'),
-    email: null, contato: 'Fictício', equipe: 'Equipe de teste', numeroCamisa: 'M', corCamisa: 'Verde',
+    nomeEvento: EVENTO_TESTE_KITS,
+    codigoPedido: `TESTE-SILVETES-${number}`, numeroInscricao: profile.status === 'APROVADO' ? number : null,
+    criadoEm: new Date(copiaTesteKitsEm),
+    email: null, contato: 'Fictício', equipe: 'Equipe de teste',
     nomeNaCamisa: 'TESTE', comprovanteEnviadoEm: null, somenteTeste: true,
-    itens: [{ id: `teste-item-${number}`, titulo: 'Kit fictício para teste de entrega', quantidade: 1 }],
+    itens: profile.itens.map((item, index) => ({ ...item, id: `teste-item-${number}-${index}` })),
   };
-});
+}));
+
+export const informacoesTesteKits = {
+  origemTeste: origemTesteKits,
+  copiaTesteEm: copiaTesteKitsEm,
+  totalParticipantesTeste: participantesTesteKits.length,
+  contagemStatusTeste: participantesTesteKits.reduce<Record<string, number>>((counts, order) => ({ ...counts, [order.status]: (counts[order.status] ?? 0) + 1 }), {}),
+  exemplosTeste: ['APROVADO', 'PENDENTE', 'REJEITADO', 'CANCELADO'].flatMap(status => {
+    const order = participantesTesteKits.find(item => item.status === status);
+    return order ? [{ cpf: order.cpf, status }] : [];
+  }),
+};
 
 export function participanteTesteKit(id: string) {
   return participantesTesteKits.find(order => order.id === id);
