@@ -201,6 +201,7 @@ Filtros opcionais:
 nomeEvento
 lote
 equipe
+cpf: CPF completo, com ou sem pontuação (correspondência exata)
 numeroCamisa
 numeroInscricao
 status: PENDENTE | APROVADO | REJEITADO | CANCELADO
@@ -226,7 +227,53 @@ Resposta:
 Para consultar mais de 100 registros, incremente `pagina` até `totalPaginas`.
 Cada pedido inclui número de inscrição, status, participante, e-mail, contato, evento,
 distância, lote, categoria, equipe, tamanho/cor de camisa, valores, data de compra e
-data de envio do comprovante. CPF e outros dados sensíveis não são retornados.
+data de envio do comprovante, itens da compra e `kitEntregueEm` (nulo enquanto não entregue).
+O CPF é retornado somente quando a consulta usa o filtro exato `cpf`.
+
+### Entrega de kits
+
+O painel usa `/entrega-kits`, com o mesmo login administrativo. Todas as mesas
+consultam as mesmas inscrições; não há divisão por perfil, equipe ou lote.
+A consulta por CPF não aplica período de compra e atualiza automaticamente a cada
+3 segundos enquanto a tela está ativa, inclusive após reconectar ou voltar à aba.
+
+- `GET /admin/inscricoes?cpf=12345678900&nomeEvento=Corrida`: reutiliza a consulta acima; evento é opcional.
+- `GET /admin/pedidos/:id/comprovante`: retorna o mesmo PDF da sacola de compras, usando o mesmo gerador e dados.
+- `PATCH /admin/pedidos/:id/kit`, corpo `{}`: registra a entrega e retorna `{ id, kitEntregueEm, message }`.
+- `GET /admin/entrega-kits/eventos`: lista eventos reais e o evento fictício reservado à tela de entrega.
+- `POST /admin/entrega-kits/teste/reiniciar`, corpo `{ "confirmacao": "REINICIAR TESTE DE ENTREGA" }`: reinicia apenas as entregas fictícias.
+
+As rotas exigem sessão administrativa. A baixa aceita somente pagamento `APROVADO`
+e `kitEntregueEm` nulo, em uma única escrita condicional no banco. Duas mesas podem
+consultar o mesmo participante; apenas uma consegue registrar a entrega. Uma
+segunda tentativa retorna HTTP 409 e preserva a data original. O status financeiro
+permanece inalterado. O painel exibe `KIT APROVADO` após a entrega.
+
+Preparação local (com `DATABASE_URL` e `DIRECT_URL` apontando para banco de teste):
+
+```sh
+npm run kits:migrar
+npm run prisma:generate
+npm run test:kits
+npm run build
+```
+
+A migração adiciona `pedidos.kit_entregue_em`, sem marcar inscrições antigas
+como entregues, e cria `entregas_kits_teste` para guardar somente as datas de entregas fictícias.
+Antes de publicar a API, a coluna e a tabela precisam existir no banco de destino.
+Os testes automatizados usam cliente de banco falso e não executam migrações nem
+contatam pagamentos reais.
+
+O evento `TESTE INTERNO — Entrega de kits` aparece apenas na lista administrativa de
+entrega. Os CPFs fictícios vão de `00000000001` a `00000000016`; `00000000013` representa
+pagamento pendente, `00000000014` rejeitado e `00000000015` cancelado. Os demais permitem
+testar a baixa. Não são criados pedidos, pagamentos, lotes públicos ou comprovantes;
+indicadores financeiros e filas de pagamento usam os dados reais existentes.
+
+Para testar várias mesas, consulte o mesmo CPF fictício em mais de uma sessão e confirme
+a entrega ao mesmo tempo. Uma resposta deve ser 200; as demais retornam 409. A consulta
+seguinte preserva a data da primeira baixa. A opção de reinício limpa apenas os IDs
+fictícios conhecidos e permite repetir o teste.
 
 ## Relatórios
 

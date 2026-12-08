@@ -12,6 +12,8 @@ coverage
 *.tmp
 *.bak       
 /prisma/migrations/*
+!/prisma/migrations/20261206000001_entrega_kits/
+!/prisma/migrations/20261206000001_entrega_kits/migration.sql
 !/prisma/migrations/20261206000000_fila_pagamentos/
 !/prisma/migrations/20261206000000_fila_pagamentos/migration.sql
 !/prisma/migrations/20260725000000_add_comprovante_inscricao/
