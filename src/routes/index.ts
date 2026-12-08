@@ -1,4 +1,5 @@
 import { obterPedidoAdmin, excluirPedidoTesteAdmin, verificarPagamentoAdmin } from "../controllers/adminPedidoController.js";
+import { baixarKitAdmin, comprovanteKitAdmin, eventosEntregaKitAdmin, reiniciarEntregaTesteAdmin } from "../controllers/kitDeliveryController.js";
 import { listarConfiguracaoEventos } from "../controllers/eventoAdminController.js";
 import { Router } from "express";
 import { consultarStatusPagamento } from '../controllers/paymentStatusController.js';
@@ -65,8 +66,12 @@ router.post('/admin/catalogo/midias', catalogo.upload);
 router.post("/admin/auth/logout", logoutAdmin);
 router.get("/admin/auth/session", sessaoAdmin);
 router.get("/admin/auth/sessao", sessaoAdmin);
+router.get('/admin/entrega-kits/eventos', eventosEntregaKitAdmin);
+router.post('/admin/entrega-kits/teste/reiniciar', reiniciarEntregaTesteAdmin);
 router.get("/admin/pedidos/:id", obterPedidoAdmin);
 router.post("/admin/pedidos/:id/verificar-pagamento", verificarPagamentoAdmin);
+router.patch("/admin/pedidos/:id/kit", baixarKitAdmin);
+router.get("/admin/pedidos/:id/comprovante", comprovanteKitAdmin);
 router.delete("/admin/pedidos/:id/teste", excluirPedidoTesteAdmin);
 router.get("/admin/inscricoes", listarPedidosAdmin);
 router.get("/admin/dashboard/eventos", exigirSessaoAdmin, listarEventosAdmin);

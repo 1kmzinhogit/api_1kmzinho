@@ -3,6 +3,8 @@ import { type Prisma, type StatusPedido } from "@prisma/client";
 import { prisma } from "../config/db.js";
 import { listarStatusLotes } from "./paymentService.js";
 import { obterDataPagamento } from "./paymentSyncRules.js";
+import { gerarVariacoesCpf } from "./customerAccessRules.js";
+import { EVENTO_TESTE_KITS, listarParticipantesTesteKits } from './kitDeliveryTestService.js';
 
 type FiltrosDashboard = {
   nomeEvento?: string;
@@ -188,11 +190,21 @@ export async function listarPedidosDashboard(query: Record<string, unknown>) {
   const numeroCamisa = textoOpcional(query.numeroCamisa, "numeroCamisa");
   const numeroInscricao = inteiroOpcional(query.numeroInscricao, "numeroInscricao");
   const busca = textoOpcional(query.busca, "busca");
+  const cpf = textoOpcional(query.cpf, "cpf");
+  const cpfs = cpf ? gerarVariacoesCpf(cpf) : [];
+  if (query.cpf !== undefined && (!cpf || !/^[\d.\s-]+$/.test(cpf) || !cpfs.length)) {
+    throw new Error("CPF inválido. Informe os 11 dígitos.");
+  }
   const pagina = numeroPagina(query.pagina, "pagina", 1, Number.MAX_SAFE_INTEGER);
   const limite = numeroPagina(query.limite, "limite", 20, 100);
+  if (filtros.nomeEvento === EVENTO_TESTE_KITS) {
+    if (!cpf) throw new Error('CPF inválido. Informe o CPF fictício para consultar o evento de teste.');
+    return listarParticipantesTesteKits(cpf, pagina, limite);
+  }
   const where: Prisma.PedidoWhereInput = {
     ...montarWhere(filtros),
     ...(status ? { status } : {}),
+    ...(cpf ? { cpf: { in: cpfs } } : {}),
     ...(lote ? { lote } : {}),
     ...(equipe ? { equipe: { contains: equipe, mode: "insensitive" } } : {}),
     ...(numeroCamisa ? { numeroCamisa } : {}),
@@ -221,7 +233,8 @@ export async function listarPedidosDashboard(query: Record<string, unknown>) {
         email: true, contato: true, nomeEvento: true, distancia: true, lote: true,
         categoria: true, equipe: true, numeroCamisa: true, corCamisa: true,
         valorIngresso: true, total: true, criadoEm: true, comprovanteEnviadoEm: true,
-        codigoCupom: true, descontoCupom: true,
+        codigoCupom: true, descontoCupom: true, cpf: Boolean(cpf), nomeNaCamisa: true, kitEntregueEm: true,
+        itens: { select: { id: true, titulo: true, quantidade: true } },
       },
     }),
   ]);

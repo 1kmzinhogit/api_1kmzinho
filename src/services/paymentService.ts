@@ -1185,6 +1185,16 @@ export async function gerarComprovantePedidoCliente(params: {
   if (!pedido || !credenciaisClienteCorrespondem(pedido, params.cpf, emailNormalizado)) {
     throw new Error("Pedido não encontrado para o CPF e e-mail informados.");
   }
+  return gerarComprovantePedido(pedido);
+}
+
+export async function gerarComprovantePedidoAdmin(idPedido: string) {
+  const pedido = await prisma.pedido.findUnique({ where: { id: idPedido } });
+  if (!pedido) throw new Error("Pedido não encontrado.");
+  return gerarComprovantePedido(pedido);
+}
+
+async function gerarComprovantePedido(pedido: Pedido) {
   if (pedido.status !== "APROVADO") {
     throw new Error("O comprovante fica disponível após a confirmação do pagamento.");
   }

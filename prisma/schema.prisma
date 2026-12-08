@@ -51,6 +51,13 @@ enum StatusPedido {
   CANCELADO
 }
 
+model EntregaKitTeste {
+  id            String   @id @db.Uuid
+  kitEntregueEm DateTime @map("kit_entregue_em") @db.Timestamp(3)
+
+  @@map("entregas_kits_teste")
+}
+
 model FilaPagamento {
   chave         String   @id
   tipo          String
@@ -114,6 +121,7 @@ model Pedido {
   pagamentoVerificadoEm DateTime? @map("pagamento_verificado_em") @db.Timestamptz()
   pagamentoSincronizadoEm DateTime? @map("pagamento_sincronizado_em") @db.Timestamptz()
   resultadoVerificacaoPagamento String? @map("resultado_verificacao_pagamento")
+  kitEntregueEm DateTime? @map("kit_entregue_em")
 
   criadoEm     DateTime @default(now()) @map("criado_em")
   atualizadoEm DateTime @updatedAt @map("atualizado_em")
