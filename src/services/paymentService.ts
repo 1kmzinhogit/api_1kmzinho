@@ -1,5 +1,5 @@
 import { MerchantOrder, Payment, PaymentRefund, Preference } from "mercadopago";
-import { Prisma } from "@prisma/client";
+import { Prisma, type Pedido } from "@prisma/client";
 import { v4 as uuid } from "uuid";
 import { mp } from "../config/mercadoPago.js";
 import { config } from "../config/env.js";
@@ -34,6 +34,8 @@ import { aceitarAtualizacaoPagamento, dataAprovacaoPagamento, validarPagamentoRe
 import { enfileirarPagamento, solicitarReconciliacao } from './paymentQueue.js';
 import { enviarComprovanteInscricao } from './emailService.js';
 import { loadCatalogLot, resolveCatalogCheckout, reserveCatalogCategory } from './catalogService.js';
+
+import { verificarVagaParaAprovacao, pagamentoSemVaga, reembolsarPagamentoSemVaga } from './paymentCapacityService.js';
 
 let statusCache: { data: unknown; expiresAt: number } | null = null;
 export function invalidateCatalogLotStatusCache() { statusCache = null; }
@@ -126,7 +128,7 @@ export async function criarPedido(payload: CheckoutInput) {
             if (!regraCapacidadeCompartilhada.kitIds.includes(kit.id)) {
               throw new Error("kitId não pertence ao evento ou distância da capacidade compartilhada.");
             }
-            await validarEReservarCapacidadeCompartilhada(tx, kit, regraCapacidadeCompartilhada);
+            await validarCapacidadeCompartilhada(tx, kit, regraCapacidadeCompartilhada);
           }
 
           const existente = await tx.pedido.findFirst({
@@ -146,26 +148,13 @@ export async function criarPedido(payload: CheckoutInput) {
             lote: kit.lote,
           };
           const controlarCapacidade = kit.viradaPorCapacidade && (!regraCapacidadeCompartilhada || Boolean(regraCatalogo));
-          const [soldSlots, reservasAtivas] = controlarCapacidade
-            ? [
-                await tx.pedido.count({ where: { ...pedidosDoLote, status: "APROVADO" } }),
-                await tx.pedido.count({
-                  where: { ...pedidosDoLote, status: { in: ["PENDENTE", "APROVADO"] } },
-                }),
-              ]
-            : [0, 0];
+          const soldSlots = controlarCapacidade
+            ? await tx.pedido.count({ where: { ...pedidosDoLote, status: "APROVADO" } })
+            : 0;
 
           const slotsLote = calcularSlots(kit.capacidade, soldSlots);
           if (controlarCapacidade && kit.capacidade < Number.MAX_SAFE_INTEGER) {
             validarLoteDisponivel(slotsLote);
-          }
-
-          if (
-            controlarCapacidade &&
-            kit.capacidade < Number.MAX_SAFE_INTEGER &&
-            reservasAtivas >= kit.capacidade
-          ) {
-            throw new Error("Lote esgotado ou com pagamentos em processamento.");
           }
 
           const taxaServico = regraCatalogo?.taxaServico ?? obterTaxaServicoKit(kit.id);
@@ -491,11 +480,10 @@ export async function listarStatusLotes(nomeEvento?: string) {
 
     const capacidadeEfetiva = regraCapacidadeCompartilhada?.capacidadeTotal ?? loteConfig.capacidade;
     const vendidosEfetivos = totaisCompartilhados?.vendidos ?? vendidos;
-    const reservadosEfetivos = totaisCompartilhados?.reservados ?? reservados;
     const ilimitado = capacidadeEfetiva >= Number.MAX_SAFE_INTEGER;
     const limiteLoteCatalogo = loteConfig.id.startsWith('catalogo-lote-');
     const vagasRestantes = ilimitado ? Number.MAX_SAFE_INTEGER : Math.min(Math.max(0, capacidadeEfetiva - vendidosEfetivos), limiteLoteCatalogo ? Math.max(0, loteConfig.capacidade - vendidos) : Infinity);
-    const vagasReservaveis = ilimitado ? Number.MAX_SAFE_INTEGER : Math.min(Math.max(0, capacidadeEfetiva - reservadosEfetivos), limiteLoteCatalogo ? Math.max(0, loteConfig.capacidade - reservados) : Infinity);
+    const vagasReservaveis = vagasRestantes;
     const percentualVendido = calcularPercentual(vendidosEfetivos, capacidadeEfetiva);
     const dentroDaJanela = loteDentroDaJanela(
       loteConfig.dataInicio,
@@ -579,7 +567,7 @@ async function buscarRegraCapacidadeDoBanco(tx: Prisma.TransactionClient, kit: K
   return { nomeEvento: kit.nomeEvento, distancia: normalizarDistancia(kit.distancia), capacidadeTotal, kitIds: kits.map((item) => item.id) };
 }
 
-async function validarEReservarCapacidadeCompartilhada(
+async function validarCapacidadeCompartilhada(
   tx: Prisma.TransactionClient,
   kit: KitCheckout,
   regra: RegraCapacidade
@@ -592,8 +580,8 @@ async function validarEReservarCapacidadeCompartilhada(
     throw new Error("kitId não pertence ao evento ou distância da capacidade compartilhada.");
   }
 
-  const kitsBloqueados = await tx.$queryRaw<Array<{ id: string; capacidadeAtual: number }>>`
-    SELECT id, capacidade_atual AS "capacidadeAtual"
+  const kitsBloqueados = await tx.$queryRaw<Array<{ id: string; lote: string }>>`
+    SELECT id, lote
     FROM config_lotes
     WHERE id IN (${Prisma.join(regra.kitIds)})
       AND nome_evento = ${regra.nomeEvento}
@@ -605,19 +593,18 @@ async function validarEReservarCapacidadeCompartilhada(
     throw new Error("Configuração dos kits com capacidade compartilhada está incompleta.");
   }
 
-  const ocupacaoTotal = kitsBloqueados.reduce(
-    (total, kitBloqueado) => total + kitBloqueado.capacidadeAtual,
-    0
-  );
+  const ocupacaoTotal = await tx.pedido.count({
+    where: {
+      nomeEvento: regra.nomeEvento,
+      lote: { in: kitsBloqueados.map((item) => item.lote) },
+      status: "APROVADO",
+    },
+  });
 
   if (ocupacaoTotal >= regra.capacidadeTotal) {
     throw new Error("Vagas esgotadas");
   }
 
-  await tx.configLote.update({
-    where: { id: kit.id },
-    data: { capacidadeAtual: { increment: 1 } },
-  });
 }
 
 async function buscarTotaisPedidosPorLote(
@@ -817,9 +804,11 @@ async function sincronizarPagamentoMp(pagamentoMp: Awaited<ReturnType<Payment['g
     respostaRaw: pagamentoMp as object,
   });
 
-  if (statusMapeado === "CANCELADO" && pedidoSincronizado.status === 'CANCELADO' && pedidoSincronizado.idPagamento === String(pagamentoMp.id)) {
+  if (!pedidoSincronizado.pagamentoExcedente && statusMapeado === "CANCELADO" && pedidoSincronizado.status === 'CANCELADO' && pedidoSincronizado.idPagamento === String(pagamentoMp.id)) {
     await marcarSolicitacoesPendentesComoProcessadas(pedido.id);
   }
+
+  if (pedidoSincronizado.pagamentoExcedente) await reembolsarPagamentoSemVaga(pagamentoMp);
 
   console.info('Pagamento sincronizado:', { idPedido: pedido.id, idPagamentoMp: pagamentoMp.id, status: pedidoSincronizado.status, aprovadoEm: pagamentoMp.date_approved });
 
@@ -883,13 +872,41 @@ async function registrarPagamento(params: {
   idPagamentoMp: string;
   status: "PENDENTE" | "APROVADO" | "REJEITADO" | "CANCELADO";
   respostaRaw: object;
-}) {
+}): Promise<Pedido & { pagamentoExcedente?: boolean }> {
   return prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${params.nomeEvento}))`;
 
     const pedidoAtual = await tx.pedido.findUniqueOrThrow({ where: { id: params.pedidoId } });
+    const pagamentoAnterior = await tx.pagamento.findUnique({ where: { idPagamentoMp: params.idPagamentoMp } });
+    if (pagamentoSemVaga(pagamentoAnterior?.respostaRaw)) {
+      // Uma decisão de excedente é definitiva, mesmo se uma vaga for liberada depois.
+      if (pagamentoAnterior!.status !== 'CANCELADO') await enfileirarPagamento('PAGAMENTO', params.idPagamentoMp, tx);
+      return { ...pedidoAtual, pagamentoExcedente: true };
+    }
     if (!aceitarAtualizacaoPagamento(pedidoAtual, params.idPagamentoMp, params.status)) {
       return tx.pedido.update({ where: { id: params.pedidoId }, data: { pagamentoVerificadoEm: new Date(), resultadoVerificacaoPagamento: pedidoAtual.status } });
+    }
+    if (params.status === 'APROVADO' && pedidoAtual.status !== 'APROVADO') {
+      const motivo = await verificarVagaParaAprovacao(tx, pedidoAtual);
+      if (motivo) {
+        const agora = new Date();
+        const respostaRaw = { ...params.respostaRaw, controleVagasLocal: { recusado: true, motivo } };
+        await tx.pagamento.upsert({
+          where: { idPagamentoMp: params.idPagamentoMp },
+          update: { status: 'APROVADO', respostaRaw },
+          create: { idPagamentoMp: params.idPagamentoMp, idPedido: params.pedidoId, status: 'APROVADO', respostaRaw },
+        });
+        const cancelado = await tx.pedido.update({ where: { id: params.pedidoId }, data: {
+          status: 'CANCELADO', idPagamento: params.idPagamentoMp,
+          pagamentoSincronizadoEm: agora, pagamentoVerificadoEm: agora,
+          resultadoVerificacaoPagamento: 'SEM_VAGA_REEMBOLSO_PENDENTE',
+        } });
+        // Reusa a fila durável: falhas no estorno continuam sendo tentadas pelo worker.
+        if (!('simulated' in params.respostaRaw && params.respostaRaw.simulated === true)) {
+          await enfileirarPagamento('PAGAMENTO', params.idPagamentoMp, tx);
+        }
+        return { ...cancelado, pagamentoExcedente: true };
+      }
     }
     if (params.status === "APROVADO" && pedidoAtual.status !== "APROVADO" && pedidoAtual.codigoCupom) {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${pedidoAtual.codigoCupom}))`;
@@ -947,7 +964,7 @@ async function registrarPagamento(params: {
     }
 
     return pedidoAtualizado;
-  });
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
 }
 
 export async function reconciliarPedidoPendente(idPedido: string) {
