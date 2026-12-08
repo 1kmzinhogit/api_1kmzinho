@@ -265,9 +265,12 @@ Os testes automatizados usam cliente de banco falso e não executam migrações 
 contatam pagamentos reais.
 
 O evento `TESTE INTERNO — Entrega de kits` aparece apenas na lista administrativa de
-entrega. Os CPFs fictícios vão de `00000000001` a `00000000016`; `00000000013` representa
-pagamento pendente, `00000000014` rejeitado e `00000000015` cancelado. Os demais permitem
-testar a baixa. Não são criados pedidos, pagamentos, lotes públicos ou comprovantes;
+entrega. O conjunto atual reproduz os 96 registros da Silvetes copiados em 08/12/2026:
+68 aprovados, 24 pendentes, 1 rejeitado e 3 cancelados. Preserva kits, distâncias,
+categorias, valores e opções de camisa, com nomes e CPFs fictícios (`00000000001`
+a `00000000096`). A tela mostra exemplos calculados por status e a data da cópia.
+A origem não tem tamanho de camisa informado; nenhum tamanho foi inventado.
+Não são criados pedidos, pagamentos, lotes públicos ou comprovantes;
 indicadores financeiros e filas de pagamento usam os dados reais existentes.
 
 Para testar várias mesas, consulte o mesmo CPF fictício em mais de uma sessão e confirme
