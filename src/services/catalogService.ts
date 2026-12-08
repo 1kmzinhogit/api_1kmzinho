@@ -99,7 +99,7 @@ export async function publishCatalogEvent(id: string, version: number, publishin
       await canonicalAssets(tx, config);
       validate(config, true);
       const quotas = catalogQuotaAvailability(config, await readCatalogOccupancy(tx, config.nome));
-      if (quotas.some(quota => quota.limite !== null && quota.ocupadas > quota.limite)) throw new CatalogError('O limite de vagas da categoria ou grupo é menor que as inscrições e reservas existentes.');
+      if (quotas.some(quota => quota.limite !== null && quota.ocupadas > quota.limite)) throw new CatalogError('O limite de vagas da categoria ou grupo é menor que as inscrições aprovadas existentes.');
       // Published names and IDs cannot silently change the scope of existing orders.
       const oldKits = previous?.kits ?? [];
       for (const oldKit of oldKits) {
@@ -118,8 +118,8 @@ export async function publishCatalogEvent(id: string, version: number, publishin
           if (owner.length && owner[0].evento_id !== id) throw new CatalogError('ID de lote pertence a outra corrida.');
           const nomeLote = catalogLotName(kit, lot);
           if (foreign && foreign.lote !== nomeLote) throw new CatalogError('O nome e o kit de um lote já publicado devem ser preservados.');
-          const used = await tx.pedido.count({ where: { nomeEvento: config.nome, lote: nomeLote, status: { in: ['APROVADO', 'PENDENTE'] } } });
-          if (lot.capacidade < used) throw new CatalogError('A capacidade não pode ser menor que as inscrições e reservas existentes.');
+          const used = await tx.pedido.count({ where: { nomeEvento: config.nome, lote: nomeLote, status: 'APROVADO' } });
+          if (lot.capacidade < used) throw new CatalogError('A capacidade não pode ser menor que as inscrições aprovadas existentes.');
           const data = { nomeEvento: config.nome, lote: nomeLote,
             distancia: config.distancia.modo === 'FIXA' ? `${config.distancia.fixaKm}KM` : config.distancia.modo === 'LIVRE' ? 'LIVRE' : 'MULTIPLAS',
             capacidade: lot.capacidade, capacidadeAtual: used, ativo: lot.ativo, dataInicio: lot.inicio ? new Date(lot.inicio) : null, dataFim: lot.fim ? new Date(lot.fim) : null,
@@ -132,8 +132,8 @@ export async function publishCatalogEvent(id: string, version: number, publishin
         }
       }
       if (config.capacidadeCompartilhada) {
-        const total = await tx.pedido.count({ where: { nomeEvento: config.nome, status: { in: ['APROVADO', 'PENDENTE'] } } });
-        if (total > config.capacidadeCompartilhada) throw new CatalogError('O limite compartilhado é menor que as inscrições e reservas atuais.');
+        const total = await tx.pedido.count({ where: { nomeEvento: config.nome, status: 'APROVADO' } });
+        if (total > config.capacidadeCompartilhada) throw new CatalogError('O limite compartilhado é menor que as inscrições aprovadas atuais.');
       }
     }
     const activeIds = publishing ? config.kits.flatMap(k => k.lotes.map(l => l.id)) : [];
@@ -191,7 +191,7 @@ export async function resolveCatalogCheckout(client: Client, lotId: string, dist
 }
 async function readCatalogOccupancy(client: Pick<Prisma.TransactionClient, 'pedido'>, nomeEvento: string) {
   const groups = await client.pedido.groupBy({ by: ['lote', 'categoria'],
-    where: { nomeEvento, status: { in: ['APROVADO', 'PENDENTE'] } }, _count: { _all: true } });
+    where: { nomeEvento, status: 'APROVADO' }, _count: { _all: true } });
   return groups.map(group => ({ lote: group.lote, categoria: group.categoria, total: group._count._all }));
 }
 export async function reserveCatalogCategory(tx: Prisma.TransactionClient, context: Awaited<ReturnType<typeof loadCatalogLot>>, category: CatalogCategory) {
@@ -209,7 +209,7 @@ export async function listCatalogAvailability() {
   const events = await listCatalogPublic();
   if (!events.length) return [];
   const groups = await prisma.pedido.groupBy({ by: ['nomeEvento', 'lote', 'categoria'],
-    where: { nomeEvento: { in: events.map(event => event.config.nome) }, status: { in: ['APROVADO', 'PENDENTE'] } }, _count: { _all: true } });
+    where: { nomeEvento: { in: events.map(event => event.config.nome) }, status: 'APROVADO' }, _count: { _all: true } });
   return events.flatMap(event => catalogQuotaAvailability(event.config, groups.filter(g => g.nomeEvento === event.config.nome).map(g => ({ lote: g.lote, categoria: g.categoria, total: g._count._all }))));
 }
 let mediaQueue: Promise<unknown> = Promise.resolve();
