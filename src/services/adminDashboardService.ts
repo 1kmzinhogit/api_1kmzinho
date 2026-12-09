@@ -4,6 +4,7 @@ import { prisma } from "../config/db.js";
 import { listarStatusLotes } from "./paymentService.js";
 import { obterDataPagamento } from "./paymentSyncRules.js";
 import { gerarVariacoesCpf } from "./customerAccessRules.js";
+import { birthDateVariants, prepareApproximateName } from "./participantSearchRules.js";
 import { EVENTO_TESTE_KITS, listarParticipantesTesteKits } from './kitDeliveryTestService.js';
 
 type FiltrosDashboard = {
@@ -192,6 +193,14 @@ export async function listarPedidosDashboard(query: Record<string, unknown>) {
   const busca = textoOpcional(query.busca, "busca");
   const cpf = textoOpcional(query.cpf, "cpf");
   const cpfs = cpf ? gerarVariacoesCpf(cpf) : [];
+  const email = textoOpcional(query.email, "email");
+  const nascimento = textoOpcional(query.dataNascimento, "dataNascimento");
+  const nome = textoOpcional(query.nomeAproximado, "nomeAproximado");
+  if (query.email !== undefined && (!email || email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) throw new Error("E-mail inválido.");
+  if (query.dataNascimento !== undefined && !nascimento) throw new Error("Data de nascimento inválida. Informe a data completa.");
+  if (query.nomeAproximado !== undefined && !nome) throw new Error("Nome inválido. Informe parte do nome.");
+  const datasNascimento = nascimento ? birthDateVariants(nascimento) : undefined;
+  const matchName = nome ? prepareApproximateName(nome) : undefined;
   if (query.cpf !== undefined && (!cpf || !/^[\d.\s-]+$/.test(cpf) || !cpfs.length)) {
     throw new Error("CPF inválido. Informe os 11 dígitos.");
   }
@@ -205,6 +214,8 @@ export async function listarPedidosDashboard(query: Record<string, unknown>) {
     ...montarWhere(filtros),
     ...(status ? { status } : {}),
     ...(cpf ? { cpf: { in: cpfs } } : {}),
+    ...(email ? { email: { equals: email, mode: "insensitive" } } : {}),
+    ...(datasNascimento ? { dataNascimento: { in: datasNascimento } } : {}),
     ...(lote ? { lote } : {}),
     ...(equipe ? { equipe: { contains: equipe, mode: "insensitive" } } : {}),
     ...(numeroCamisa ? { numeroCamisa } : {}),
@@ -219,6 +230,13 @@ export async function listarPedidosDashboard(query: Record<string, unknown>) {
     ];
   }
 
+  // A correspondência aproximada ocorre antes da contagem e da paginação.
+  // Apenas IDs e nomes são lidos nesta etapa; os detalhes continuam paginados.
+  if (matchName) {
+    const candidates = await prisma.pedido.findMany({ where, select: { id: true, nomePessoa: true } });
+    where.id = { in: candidates.filter(item => matchName(item.nomePessoa)).map(item => item.id) };
+  }
+  const consultaParticipante = Boolean(cpf || email || nascimento || nome);
   const [total, pedidos] = await Promise.all([
     prisma.pedido.count({ where }),
     prisma.pedido.findMany({
@@ -233,7 +251,7 @@ export async function listarPedidosDashboard(query: Record<string, unknown>) {
         email: true, contato: true, nomeEvento: true, distancia: true, lote: true,
         categoria: true, equipe: true, numeroCamisa: true, corCamisa: true,
         valorIngresso: true, total: true, criadoEm: true, comprovanteEnviadoEm: true,
-        codigoCupom: true, descontoCupom: true, cpf: Boolean(cpf), nomeNaCamisa: true, kitEntregueEm: true,
+        codigoCupom: true, descontoCupom: true, cpf: consultaParticipante, dataNascimento: consultaParticipante, nomeNaCamisa: true, kitEntregueEm: true,
         itens: { select: { id: true, titulo: true, quantidade: true } },
       },
     }),

@@ -202,6 +202,9 @@ nomeEvento
 lote
 equipe
 cpf: CPF completo, com ou sem pontuação (correspondência exata)
+email: e-mail completo, correspondência exata sem diferenciar maiúsculas
+dataNascimento: AAAA-MM-DD; corresponde também a DD/MM/AAAA armazenado
+nomeAproximado: 3 a 120 caracteres; aceita partes, acentos e pequenos erros de digitação
 numeroCamisa
 numeroInscricao
 status: PENDENTE | APROVADO | REJEITADO | CANCELADO
@@ -228,13 +231,17 @@ Para consultar mais de 100 registros, incremente `pagina` até `totalPaginas`.
 Cada pedido inclui número de inscrição, status, participante, e-mail, contato, evento,
 distância, lote, categoria, equipe, tamanho/cor de camisa, valores, data de compra e
 data de envio do comprovante, itens da compra e `kitEntregueEm` (nulo enquanto não entregue).
-O CPF é retornado somente quando a consulta usa o filtro exato `cpf`.
+CPF e data de nascimento são retornados nas consultas com cpf, email, dataNascimento ou nomeAproximado, para conferir a identidade antes da entrega.
+
+A busca por nome compara IDs e nomes no servidor antes da contagem e paginação; seu custo cresce com o total de inscrições dos eventos selecionados. Os detalhes permanecem paginados. Não exige extensão ou migração no banco. Publique frontend e API juntos para disponibilizar as novas modalidades.
+
+O evento fictício de entrega mantém consulta exclusiva pelo CPF fictício, conforme seu fluxo existente.
 
 ### Entrega de kits
 
 O painel usa `/entrega-kits`, com o mesmo login administrativo. Todas as mesas
 consultam as mesmas inscrições; não há divisão por perfil, equipe ou lote.
-A consulta por CPF não aplica período de compra e atualiza automaticamente a cada
+O botão Pesquisar por permite escolher CPF, nascimento, e-mail ou nome aproximado. A consulta não aplica período de compra e atualiza automaticamente a cada
 3 segundos enquanto a tela está ativa, inclusive após reconectar ou voltar à aba.
 
 - `GET /admin/inscricoes?cpf=12345678900&nomeEvento=Corrida`: reutiliza a consulta acima; evento é opcional.

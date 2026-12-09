@@ -262,3 +262,47 @@ test('cópia da Silvetes usa identidades fictícias, preserva volume e não inve
     assert.equal('kitEntregueEm' in order, false);
   }
 });
+
+test('e-mail e nascimento filtram no banco e retornam dados para conferir o participante', async () => {
+  mock.method(prisma.pedido, 'count', async () => 1);
+  const find = mock.method(prisma.pedido, 'findMany', async () => [order]);
+  for (const filter of ['email=Pessoa%40example.test', 'dataNascimento=1990-05-23']) {
+    const response = await fetch(`${origin}/admin/inscricoes?${filter}&nomeEvento=Corrida%20Local`, { headers: headers() });
+    assert.equal(response.status, 200);
+    const query = find.mock.calls.at(-1)!.arguments[0]!;
+    assert.equal(query.where?.nomeEvento, 'Corrida Local');
+    assert.equal(query.where?.criadoEm, undefined);
+    assert.equal(query.select?.cpf, true);
+    assert.equal(query.select?.dataNascimento, true);
+    if (filter.startsWith('email')) assert.deepEqual(query.where?.email, { equals: 'Pessoa@example.test', mode: 'insensitive' });
+    else assert.deepEqual(query.where?.dataNascimento, { in: ['1990-05-23', '23/05/1990'] });
+  }
+});
+
+test('nome aproximado encontra inscrições antes da paginação e respeita o evento', async () => {
+  const count = mock.method(prisma.pedido, 'count', async () => 1);
+  const find = mock.method(prisma.pedido, 'findMany', async (args: Prisma.PedidoFindManyArgs | undefined) => args?.select?.nomePessoa && !args?.select?.status
+    ? [{ id, nomePessoa: 'João da Silva' }, { id: 'outro', nomePessoa: 'Maria Souza' }]
+    : [order]);
+  const response = await fetch(`${origin}/admin/inscricoes?nomeAproximado=joao%20sliva&nomeEvento=Corrida%20Local&pagina=2&limite=1`, { headers: headers() });
+  assert.equal(response.status, 200);
+  const candidates = find.mock.calls[0]!.arguments[0]!;
+  assert.deepEqual(candidates.select, { id: true, nomePessoa: true });
+  assert.equal(candidates.where?.nomeEvento, 'Corrida Local');
+  assert.equal(candidates.take, undefined);
+  const page = find.mock.calls[1]!.arguments[0]!;
+  assert.deepEqual(page.where?.id, { in: [id] });
+  assert.equal(page.skip, 1);
+  assert.equal(page.take, 1);
+  assert.deepEqual(count.mock.calls[0]!.arguments[0]?.where?.id, { in: [id] });
+});
+
+test('novos filtros inválidos são rejeitados antes de consultar o banco', async () => {
+  mock.method(console, 'error', () => undefined);
+  const find = mock.method(prisma.pedido, 'findMany', unexpected);
+  for (const filter of ['email=', 'email=invalido', 'dataNascimento=', 'dataNascimento=2023-02-29', 'nomeAproximado=', 'nomeAproximado=ab']) {
+    const response = await fetch(`${origin}/admin/inscricoes?${filter}`, { headers: headers() });
+    assert.equal(response.status, 400, filter);
+  }
+  assert.equal(find.mock.callCount(), 0);
+});
