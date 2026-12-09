@@ -245,9 +245,10 @@ export async function listarPedidosDashboard(query: Record<string, unknown>) {
 }
 
 function montarWhere(filtros: FiltrosDashboard): Prisma.PedidoWhereInput {
+  const { inicio, fim } = limitesAprovacao(filtros.dataInicio, filtros.dataFim);
   return {
     ...(filtros.nomeEvento ? { nomeEvento: filtros.nomeEvento } : {}),
-    ...(filtros.dataInicio || filtros.dataFim ? { criadoEm: { ...(filtros.dataInicio ? { gte: filtros.dataInicio } : {}), ...(filtros.dataFim ? { lte: filtros.dataFim } : {}) } } : {}),
+    ...(inicio || fim ? { criadoEm: { ...(inicio ? { gte: inicio } : {}), ...(fim ? { lt: fim } : {}) } } : {}),
   };
 }
 
