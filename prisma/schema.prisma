@@ -136,6 +136,18 @@ model Pedido {
   @@map("pedidos")
 }
 
+model AtendimentoPedido {
+  id String @id
+  pedidoId String @map("pedido_id")
+  tipo String
+  antes Json
+  depois Json
+  comprovanteConferido Boolean @default(false) @map("comprovante_conferido")
+  criadoEm DateTime @default(now()) @map("criado_em") @db.Timestamptz()
+  @@index([pedidoId])
+  @@map("atendimentos_pedidos")
+}
+
 model Cupom {
   id         String   @id @default(uuid())
   codigo     String   @unique

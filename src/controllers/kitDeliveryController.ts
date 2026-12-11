@@ -27,7 +27,7 @@ export async function reiniciarEntregaTesteAdmin(req: Request, res: Response) {
 
 export async function baixarKitAdmin(req: Request, res: Response) {
   try {
-    const pedido = await confirmarEntregaKit(String(req.params.id));
+    const pedido = await confirmarEntregaKit(String(req.params.id), req.body?.esperadoAtualizadoEm);
     return res.json({ message: 'KIT APROVADO — entrega registrada.', ...pedido });
   } catch (error) {
     if (error instanceof EntregaKitError) return res.status(error.status).json({ erro: error.message });

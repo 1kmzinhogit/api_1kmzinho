@@ -1152,7 +1152,7 @@ export async function consultarPedidosPorCpf(cpf: string, email: string) {
         total: pedido.total,
         criadoEm: pedido.criadoEm,
         dataCompra: infoReembolso.dataCompra,
-        emailContato: extrairEmailContato(pedido.contato, pedido.pagamentos[0]?.respostaRaw),
+        emailContato: pedido.email ?? extrairEmailContato(pedido.contato, pedido.pagamentos[0]?.respostaRaw),
         prazoReembolsoDias: infoReembolso.prazoReembolsoDias,
         dataLimiteReembolso: infoReembolso.dataLimiteReembolso,
         eventoComDataAlterada: infoReembolso.eventoComDataAlterada,
