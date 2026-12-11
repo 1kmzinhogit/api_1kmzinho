@@ -1,22 +1,14 @@
 import { prisma } from '../config/db.js';
-
-export class EntregaKitError extends Error {
-  constructor(message: string, public readonly status: number) {
-    super(message);
-  }
-}
-
-export function validarIdPedidoKit(id: string) {
-  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
-    throw new EntregaKitError('Pedido inválido.', 400);
-  }
-}
+import { EntregaKitError, validarIdPedidoKit } from './kitDeliveryRules.js';
+import { confirmarEntregaTesteKit, participanteTesteKit } from './kitDeliveryTestService.js';
+export { EntregaKitError, validarIdPedidoKit } from './kitDeliveryRules.js';
 
 export async function confirmarEntregaKit(id: string, esperadoAtualizadoEm?: unknown) {
   validarIdPedidoKit(id);
   if (esperadoAtualizadoEm !== undefined && (typeof esperadoAtualizadoEm !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(esperadoAtualizadoEm) || !Number.isFinite(Date.parse(esperadoAtualizadoEm)))) {
     throw new EntregaKitError('Versão do pedido inválida. Atualize a consulta.', 400);
   }
+  if (participanteTesteKit(id)) return confirmarEntregaTesteKit(id);
   const kitEntregueEm = new Date();
   // A condição é conferida pelo banco na mesma escrita, inclusive entre dois atendentes.
   const resultado = await prisma.pedido.updateMany({

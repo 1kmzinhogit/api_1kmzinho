@@ -51,6 +51,13 @@ enum StatusPedido {
   CANCELADO
 }
 
+model EntregaKitTeste {
+  id            String   @id @db.Uuid
+  kitEntregueEm DateTime @map("kit_entregue_em") @db.Timestamp(3)
+
+  @@map("entregas_kits_teste")
+}
+
 model FilaPagamento {
   chave         String   @id
   tipo          String

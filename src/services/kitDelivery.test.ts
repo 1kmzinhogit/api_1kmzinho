@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { after, afterEach, before, mock, test } from 'node:test';
 import type { AddressInfo } from 'node:net';
-import type { Prisma } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 
 // Cliente falso instalado antes dos imports: estes testes nunca acessam banco ou pagamentos reais.
 process.env.NODE_ENV = 'test';
@@ -14,13 +14,15 @@ const unexpected = async (): Promise<never> => { throw new Error('Acesso não si
 global.prismaGlobal = {
   pedido: { findUnique: unexpected, updateMany: unexpected, count: unexpected, findMany: unexpected, findFirst: unexpected },
   pagamento: { findFirst: unexpected },
-  configLote: { findFirst: unexpected },
+  configLote: { findFirst: unexpected, findMany: unexpected },
+  entregaKitTeste: { findMany: unexpected, create: unexpected, deleteMany: unexpected },
 } as unknown as import('@prisma/client').PrismaClient;
 
 const { prisma } = await import('../config/db.js');
 const { app } = await import('../app.js');
 const { criarCookieSessaoAdmin } = await import('./adminAuthService.js');
 const { gerarComprovantePedidoCliente } = await import('./paymentService.js');
+const { EVENTO_TESTE_KITS, participantesTesteKits, CONFIRMACAO_REINICIAR_KITS, informacoesTesteKits } = await import('./kitDeliveryTestService.js');
 const server = app.listen(0, '127.0.0.1');
 let origin: string;
 const id = '11111111-1111-4111-8111-111111111111';
@@ -45,6 +47,8 @@ test('consulta, baixa e comprovante exigem sessão administrativa', async () => 
     ['GET', '/admin/inscricoes?cpf=12345678900'],
     ['PATCH', `/admin/pedidos/${id}/kit`],
     ['GET', `/admin/pedidos/${id}/comprovante`],
+    ['GET', '/admin/entrega-kits/eventos'],
+    ['POST', '/admin/entrega-kits/teste/reiniciar'],
   ]) {
     const response = await fetch(`${origin}${path}`, { method });
     assert.equal(response.status, 401, `${method} ${path}`);
@@ -162,6 +166,101 @@ test('comprovante bloqueia pagamento pendente e inscrição ainda sem número', 
   assert.equal((await fetch(url, { headers: headers() })).status, 409);
   find.mock.mockImplementation(async () => ({ ...order, numeroInscricao: null }));
   assert.equal((await fetch(url, { headers: headers() })).status, 409);
+});
+
+test('evento fictício aparece apenas na lista administrativa de entrega', async () => {
+  mock.method(prisma.configLote, 'findMany', async () => [{
+    id: 'kit', nomeEvento: order.nomeEvento, distancia: '5KM', lote: order.lote,
+    capacidade: 100, ativo: true, grupoCapacidade: null, capacidadeGrupo: null, precos: [],
+  }]);
+  const events = await fetch(`${origin}/admin/entrega-kits/eventos`, { headers: headers() });
+  assert.equal(events.status, 200);
+  const body = await events.json();
+  const fake = body.eventos.find((event: { nomeEvento: string }) => event.nomeEvento === EVENTO_TESTE_KITS);
+  assert.equal(fake.somentePainel, true);
+  assert.equal(fake.cpfsTeste.length, 96);
+  assert.equal(fake.origemTeste, 'Desafio Silvetes 2027');
+  assert.equal(fake.totalParticipantesTeste, 96);
+  assert.deepEqual(fake.contagemStatusTeste, { APROVADO: 68, PENDENTE: 24, REJEITADO: 1, CANCELADO: 3 });
+  for (const example of fake.exemplosTeste) {
+    assert.equal(participantesTesteKits.find(order => order.cpf === example.cpf)?.status, example.status);
+  }
+  const normal = await fetch(`${origin}/admin/dashboard/eventos`, { headers: headers() });
+  assert.equal(normal.status, 200);
+  assert.equal((await normal.json()).some((event: { nomeEvento: string }) => event.nomeEvento === EVENTO_TESTE_KITS), false);
+});
+
+test('consulta de teste usa apenas o armazenamento fictício e exige CPF completo', async () => {
+  mock.method(console, 'error', () => undefined);
+  mock.method(prisma.entregaKitTeste, 'findMany', async () => []);
+  const query = new URLSearchParams({ nomeEvento: EVENTO_TESTE_KITS, cpf: participantesTesteKits[0]!.cpf });
+  const response = await fetch(`${origin}/admin/inscricoes?${query}`, { headers: headers() });
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.total, 1);
+  assert.equal(body.pedidos[0].somenteTeste, true);
+  assert.equal(body.pedidos[0].total, participantesTesteKits[0]!.total);
+  assert.equal(body.pedidos[0].kitEntregueEm, null);
+  const missing = await fetch(`${origin}/admin/inscricoes?nomeEvento=${encodeURIComponent(EVENTO_TESTE_KITS)}`, { headers: headers() });
+  assert.equal(missing.status, 400);
+});
+
+test('25 mesas simultâneas só registram uma entrega fictícia', async () => {
+  const dates = new Map<string, Date>();
+  mock.method(prisma.entregaKitTeste, 'create', async ({ data }: Prisma.EntregaKitTesteCreateArgs) => {
+    if (dates.has(data.id)) throw new Prisma.PrismaClientKnownRequestError('Duplicado', { code: 'P2002', clientVersion: 'test' });
+    dates.set(data.id, data.kitEntregueEm as Date);
+    return data;
+  });
+  const fake = participantesTesteKits[0]!;
+  const responses = await Promise.all(Array.from({ length: 25 }, () => fetch(`${origin}/admin/pedidos/${fake.id}/kit`, { method: 'PATCH', headers: headers(), body: '{}' })));
+  assert.equal(responses.filter(response => response.status === 200).length, 1);
+  assert.equal(responses.filter(response => response.status === 409).length, 24);
+  assert.equal(dates.size, 1);
+});
+
+test('pagamentos fictícios não aprovados continuam bloqueados', async () => {
+  for (const fake of participantesTesteKits.filter(order => order.status !== 'APROVADO')) {
+    const response = await fetch(`${origin}/admin/pedidos/${fake.id}/kit`, { method: 'PATCH', headers: headers(), body: '{}' });
+    assert.equal(response.status, 409);
+  }
+});
+
+test('reiniciar teste exige confirmação e só pode apagar os IDs fictícios conhecidos', async () => {
+  const remove = mock.method(prisma.entregaKitTeste, 'deleteMany', async () => ({ count: 2 }));
+  const reset = (confirmacao: string) => fetch(`${origin}/admin/entrega-kits/teste/reiniciar`, { method: 'POST', headers: headers(), body: JSON.stringify({ confirmacao }) });
+  assert.equal((await reset('')).status, 400);
+  assert.equal(remove.mock.callCount(), 0);
+  const response = await reset(CONFIRMACAO_REINICIAR_KITS);
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).entregasReiniciadas, 2);
+  assert.deepEqual(remove.mock.calls[0]!.arguments[0]!.where, { id: { in: participantesTesteKits.map(order => order.id) } });
+});
+
+test('participante fictício não gera comprovante financeiro', async () => {
+  const response = await fetch(`${origin}/admin/pedidos/${participantesTesteKits[0]!.id}/comprovante`, { headers: headers() });
+  assert.equal(response.status, 409);
+  assert.match((await response.json()).erro, /fictícios/);
+});
+
+test('cópia da Silvetes usa identidades fictícias, preserva volume e não inventa camisa', () => {
+  assert.equal(participantesTesteKits.length, 96);
+  assert.equal(new Set(participantesTesteKits.map(order => order.id)).size, 96);
+  assert.equal(new Set(participantesTesteKits.map(order => order.cpf)).size, 96);
+  assert.deepEqual(informacoesTesteKits.contagemStatusTeste, { APROVADO: 68, PENDENTE: 24, REJEITADO: 1, CANCELADO: 3 });
+  for (const order of participantesTesteKits) {
+    assert.match(order.nomePessoa, /^Participante Teste \d+$/);
+    assert.match(order.cpf, /^00000000\d{3}$/);
+    assert.match(order.codigoPedido, /^TESTE-SILVETES-/);
+    assert.equal(order.nomeEvento, EVENTO_TESTE_KITS);
+    assert.equal(order.email, null);
+    assert.equal(order.contato, 'Fictício');
+    assert.equal(Boolean(order.numeroCamisa), false);
+    assert.equal(order.somenteTeste, true);
+    assert.equal('idPagamento' in order, false);
+    assert.equal('referenciaExterna' in order, false);
+    assert.equal('kitEntregueEm' in order, false);
+  }
 });
 
 test('e-mail e nascimento filtram no banco e retornam dados para conferir o participante', async () => {

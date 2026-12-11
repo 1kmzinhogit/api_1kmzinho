@@ -235,6 +235,8 @@ CPF e data de nascimento são retornados nas consultas com cpf, email, dataNasci
 
 A busca por nome compara IDs e nomes no servidor antes da contagem e paginação; seu custo cresce com o total de inscrições dos eventos selecionados. Os detalhes permanecem paginados. Não exige extensão ou migração no banco. Publique frontend e API juntos para disponibilizar as novas modalidades.
 
+O evento fictício de entrega mantém consulta exclusiva pelo CPF fictício, conforme seu fluxo existente.
+
 ### Entrega de kits
 
 O painel usa `/entrega-kits`, com o mesmo login administrativo. Todas as mesas
@@ -245,6 +247,8 @@ O botão Pesquisar por permite escolher CPF, nascimento, e-mail ou nome aproxima
 - `GET /admin/inscricoes?cpf=12345678900&nomeEvento=Corrida`: reutiliza a consulta acima; evento é opcional.
 - `GET /admin/pedidos/:id/comprovante`: retorna o mesmo PDF da sacola de compras, usando o mesmo gerador e dados.
 - `PATCH /admin/pedidos/:id/kit`, corpo `{}`: registra a entrega e retorna `{ id, kitEntregueEm, message }`.
+- `GET /admin/entrega-kits/eventos`: lista eventos reais e o evento fictício reservado à tela de entrega.
+- `POST /admin/entrega-kits/teste/reiniciar`, corpo `{ "confirmacao": "REINICIAR TESTE DE ENTREGA" }`: reinicia apenas as entregas fictícias.
 
 As rotas exigem sessão administrativa. A baixa aceita somente pagamento `APROVADO`
 e `kitEntregueEm` nulo, em uma única escrita condicional no banco. Duas mesas podem
@@ -261,10 +265,25 @@ npm run test:kits
 npm run build
 ```
 
-A migração adiciona apenas `pedidos.kit_entregue_em`, sem marcar inscrições antigas
-como entregues. Antes de publicar a API, a coluna precisa existir no banco de destino.
+A migração adiciona `pedidos.kit_entregue_em`, sem marcar inscrições antigas
+como entregues, e cria `entregas_kits_teste` para guardar somente as datas de entregas fictícias.
+Antes de publicar a API, a coluna e a tabela precisam existir no banco de destino.
 Os testes automatizados usam cliente de banco falso e não executam migrações nem
-contatam pagamentos reais. Nenhuma alteração em produção foi executada nesta etapa.
+contatam pagamentos reais.
+
+O evento `TESTE INTERNO — Entrega de kits` aparece apenas na lista administrativa de
+entrega. O conjunto atual reproduz os 96 registros da Silvetes copiados em 08/12/2026:
+68 aprovados, 24 pendentes, 1 rejeitado e 3 cancelados. Preserva kits, distâncias,
+categorias, valores e opções de camisa, com nomes e CPFs fictícios (`00000000001`
+a `00000000096`). A tela mostra exemplos calculados por status e a data da cópia.
+A origem não tem tamanho de camisa informado; nenhum tamanho foi inventado.
+Não são criados pedidos, pagamentos, lotes públicos ou comprovantes;
+indicadores financeiros e filas de pagamento usam os dados reais existentes.
+
+Para testar várias mesas, consulte o mesmo CPF fictício em mais de uma sessão e confirme
+a entrega ao mesmo tempo. Uma resposta deve ser 200; as demais retornam 409. A consulta
+seguinte preserva a data da primeira baixa. A opção de reinício limpa apenas os IDs
+fictícios conhecidos e permite repetir o teste.
 
 ## Relatórios
 
