@@ -78,7 +78,8 @@ test('aprovação repetida preserva número e data sem reenviar comprovante hist
       findFirst: async () => ({ numeroInscricao: 7 }),
       update: async ({ data }: any) => { atual = { ...atual, ...data }; return atual; },
     },
-    pagamento: { upsert: async () => ({}) },
+    configLote: { findFirst: async () => ({ id: 'historico', viradaPorCapacidade: false }) },
+    pagamento: { findUnique: async () => null, upsert: async () => ({}) },
   };
   mock.method(prisma.pedido, 'findUnique', async () => atual);
   mock.method(prisma, '$transaction', async (fn: any) => fn(tx));

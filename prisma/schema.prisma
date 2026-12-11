@@ -114,6 +114,7 @@ model Pedido {
   pagamentoVerificadoEm DateTime? @map("pagamento_verificado_em") @db.Timestamptz()
   pagamentoSincronizadoEm DateTime? @map("pagamento_sincronizado_em") @db.Timestamptz()
   resultadoVerificacaoPagamento String? @map("resultado_verificacao_pagamento")
+  kitEntregueEm DateTime? @map("kit_entregue_em")
 
   criadoEm     DateTime @default(now()) @map("criado_em")
   atualizadoEm DateTime @updatedAt @map("atualizado_em")
@@ -126,6 +127,18 @@ model Pedido {
   @@unique([nomeEvento, numeroInscricao])
   @@index([status])
   @@map("pedidos")
+}
+
+model AtendimentoPedido {
+  id String @id
+  pedidoId String @map("pedido_id")
+  tipo String
+  antes Json
+  depois Json
+  comprovanteConferido Boolean @default(false) @map("comprovante_conferido")
+  criadoEm DateTime @default(now()) @map("criado_em") @db.Timestamptz()
+  @@index([pedidoId])
+  @@map("atendimentos_pedidos")
 }
 
 model Cupom {
