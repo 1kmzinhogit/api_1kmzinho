@@ -8,6 +8,7 @@
     "pagamentos:precisao:migrar": "prisma db execute --file prisma/migrations/20261207000000_precisao_pagamentos/migration.sql --schema prisma/schema.prisma && npm run pagamentos:fila:migrar",
     "pagamentos:fila:migrar": "prisma db execute --file prisma/migrations/20261207000001_fila_conferencia/migration.sql --schema prisma/schema.prisma",
     "test:kits": "node --import tsx --test src/services/kitDelivery.test.ts",
+    "test:kits:concorrencia": "node --import tsx --test src/services/kitDeliveryConcurrency.integration.test.ts",
     "kits:migrar": "prisma db execute --file prisma/migrations/20261206000001_entrega_kits/migration.sql --schema prisma/schema.prisma",
     "test:pagamentos": "node --import tsx --test src/services/paymentSyncRules.test.ts src/services/paymentSync.test.ts src/services/paymentQueueMigration.test.mjs",
     "pagamentos:migrar": "prisma db execute --file prisma/migrations/20261206000000_fila_pagamentos/migration.sql --schema prisma/schema.prisma",
