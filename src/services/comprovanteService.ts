@@ -2,6 +2,11 @@ import { Buffer } from "buffer";
 import PDFDocument from "pdfkit";
 
 export type DadosComprovante = {
+  somenteTeste?: boolean;
+  numeroCamisa?: string | null;
+  nomeNaCamisa?: string | null;
+  corCamisa?: string | null;
+  equipe?: string | null;
   numeroInscricao: number;
   codigoPedido: string | null;
   nomePessoa: string;
@@ -35,18 +40,23 @@ export function gerarPDFComprovante(dados: DadosComprovante): Promise<Buffer> {
     doc.font("Helvetica").fontSize(11).text("Comprovante eletrônico de inscrição", 48, 70);
 
     doc.fillColor("#123e63").font("Helvetica-Bold").fontSize(14)
-      .text("PAGAMENTO CONFIRMADO", 48, 150);
+      .text(dados.somenteTeste ? "TESTE — SEM VALIDADE / SEM PAGAMENTO REAL" : "PAGAMENTO CONFIRMADO", 48, 150);
     doc.fillColor("#111111").fontSize(22)
       .text(`Nº da sua inscrição: ${formatarNumeroInscricao(dados.numeroInscricao)}`, 48, 180);
     doc.font("Helvetica").fontSize(11).fillColor("#555555")
       .text("Guarde este comprovante para identificação da inscrição e atendimento.", 48, 214);
 
     doc.moveTo(48, 245).lineTo(547, 245).stroke("#d6dce1");
+    doc.y = 260;
     escreverLinha(doc, "Participante", dados.nomePessoa);
     escreverLinha(doc, "Evento", dados.nomeEvento);
     escreverLinha(doc, "Distância", dados.distancia);
     escreverLinha(doc, "Kit / lote", dados.lote);
     escreverLinha(doc, "Categoria", dados.categoria);
+    escreverLinha(doc, "Tamanho da camisa", dados.numeroCamisa || "Não informado");
+    escreverLinha(doc, "Nome na camisa", dados.nomeNaCamisa || "Não informado");
+    escreverLinha(doc, "Cor da camisa", dados.corCamisa || "Não informada");
+    escreverLinha(doc, "Equipe", dados.equipe || "Não informada");
     escreverLinha(doc, "Código do pedido", dados.codigoPedido ?? "-");
     escreverLinha(doc, "Confirmado em", formatarData(dados.confirmadoEm));
 

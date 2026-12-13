@@ -1215,6 +1215,8 @@ async function gerarComprovantePedido(pedido: Pedido) {
     numeroInscricao: pedido.numeroInscricao,
     codigoPedido: pedido.codigoPedido,
     nomePessoa: pedido.nomePessoa,
+    numeroCamisa: pedido.numeroCamisa, nomeNaCamisa: pedido.nomeNaCamisa,
+    corCamisa: pedido.corCamisa, equipe: pedido.equipe,
     nomeEvento: pedido.nomeEvento,
     distancia: pedido.distancia,
     lote: await obterDescricaoKitComprovante(pedido.nomeEvento, pedido.lote),

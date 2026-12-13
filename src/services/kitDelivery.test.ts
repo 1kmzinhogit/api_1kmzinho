@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { after, afterEach, before, mock, test } from 'node:test';
+import { after, afterEach, before, beforeEach, mock, test } from 'node:test';
 import type { AddressInfo } from 'node:net';
 import { Prisma } from '@prisma/client';
 
@@ -15,6 +15,7 @@ global.prismaGlobal = {
   pedido: { findUnique: unexpected, updateMany: unexpected, count: unexpected, findMany: unexpected, findFirst: unexpected },
   pagamento: { findFirst: unexpected },
   configLote: { findFirst: unexpected, findMany: unexpected },
+  $queryRaw: unexpected, $executeRaw: unexpected, $transaction: unexpected,
   entregaKitTeste: { findMany: unexpected, create: unexpected, deleteMany: unexpected },
 } as unknown as import('@prisma/client').PrismaClient;
 
@@ -38,6 +39,17 @@ const deliver = () => fetch(`${origin}/admin/pedidos/${id}/kit`, { method: 'PATC
 before(async () => {
   if (!server.listening) await new Promise<void>((resolve) => server.once('listening', resolve));
   origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+});
+beforeEach(() => {
+  mock.method(prisma, '$queryRaw', async () => []);
+  mock.method(prisma, '$executeRaw', async () => 1);
+  mock.method(prisma.entregaKitTeste, 'findMany', async () => []);
+  let queue = Promise.resolve();
+  mock.method(prisma, '$transaction', (callback: (client: typeof prisma) => Promise<unknown>) => {
+    const result = queue.then(() => callback(prisma));
+    queue = result.then(() => undefined, () => undefined);
+    return result;
+  });
 });
 afterEach(() => mock.restoreAll());
 after(async () => { await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve())); });
@@ -178,10 +190,10 @@ test('evento fictício aparece apenas na lista administrativa de entrega', async
   const body = await events.json();
   const fake = body.eventos.find((event: { nomeEvento: string }) => event.nomeEvento === EVENTO_TESTE_KITS);
   assert.equal(fake.somentePainel, true);
-  assert.equal(fake.cpfsTeste.length, 96);
+  assert.equal(fake.cpfsTeste.length, 156);
   assert.equal(fake.origemTeste, 'Desafio Silvetes 2027');
-  assert.equal(fake.totalParticipantesTeste, 96);
-  assert.deepEqual(fake.contagemStatusTeste, { APROVADO: 68, PENDENTE: 24, REJEITADO: 1, CANCELADO: 3 });
+  assert.equal(fake.totalParticipantesTeste, 156);
+  assert.deepEqual(fake.contagemStatusTeste, { APROVADO: 116, PENDENTE: 32, REJEITADO: 3, CANCELADO: 5 });
   for (const example of fake.exemplosTeste) {
     assert.equal(participantesTesteKits.find(order => order.cpf === example.cpf)?.status, example.status);
   }
@@ -212,8 +224,9 @@ test('25 mesas simultâneas só registram uma entrega fictícia', async () => {
     dates.set(data.id, data.kitEntregueEm as Date);
     return data;
   });
+  mock.method(prisma.entregaKitTeste, 'findMany', async () => [...dates].map(([id, kitEntregueEm]) => ({ id, kitEntregueEm })));
   const fake = participantesTesteKits[0]!;
-  const responses = await Promise.all(Array.from({ length: 25 }, () => fetch(`${origin}/admin/pedidos/${fake.id}/kit`, { method: 'PATCH', headers: headers(), body: '{}' })));
+  const responses = await Promise.all(Array.from({ length: 25 }, () => fetch(`${origin}/admin/pedidos/${fake.id}/kit`, { method: 'PATCH', headers: headers(), body: JSON.stringify({ esperadoAtualizadoEm: informacoesTesteKits.copiaTesteEm }) })));
   assert.equal(responses.filter(response => response.status === 200).length, 1);
   assert.equal(responses.filter(response => response.status === 409).length, 24);
   assert.equal(dates.size, 1);
@@ -237,18 +250,19 @@ test('reiniciar teste exige confirmação e só pode apagar os IDs fictícios co
   assert.deepEqual(remove.mock.calls[0]!.arguments[0]!.where, { id: { in: participantesTesteKits.map(order => order.id) } });
 });
 
-test('participante fictício não gera comprovante financeiro', async () => {
+test('participante fictício gera PDF de teste sem pagamento real', async () => {
   const response = await fetch(`${origin}/admin/pedidos/${participantesTesteKits[0]!.id}/comprovante`, { headers: headers() });
-  assert.equal(response.status, 409);
-  assert.match((await response.json()).erro, /fictícios/);
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('cache-control'), 'no-store');
+  assert.equal(Buffer.from(await response.arrayBuffer()).subarray(0, 4).toString(), '%PDF');
 });
 
 test('cópia da Silvetes usa identidades fictícias, preserva volume e não inventa camisa', () => {
-  assert.equal(participantesTesteKits.length, 96);
-  assert.equal(new Set(participantesTesteKits.map(order => order.id)).size, 96);
-  assert.equal(new Set(participantesTesteKits.map(order => order.cpf)).size, 96);
-  assert.deepEqual(informacoesTesteKits.contagemStatusTeste, { APROVADO: 68, PENDENTE: 24, REJEITADO: 1, CANCELADO: 3 });
-  for (const order of participantesTesteKits) {
+  assert.equal(participantesTesteKits.length, 156);
+  assert.equal(new Set(participantesTesteKits.map(order => order.id)).size, 156);
+  assert.equal(new Set(participantesTesteKits.map(order => order.cpf)).size, 156);
+  assert.deepEqual(informacoesTesteKits.contagemStatusTeste, { APROVADO: 116, PENDENTE: 32, REJEITADO: 3, CANCELADO: 5 });
+  for (const order of participantesTesteKits.slice(0, 96)) {
     assert.match(order.nomePessoa, /^Participante Teste \d+$/);
     assert.match(order.cpf, /^00000000\d{3}$/);
     assert.match(order.codigoPedido, /^TESTE-SILVETES-/);

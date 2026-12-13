@@ -1,4 +1,4 @@
-import { EntregaKitError } from './kitDeliveryService.js';
+import { EntregaKitError } from './kitDeliveryRules.js';
 import { normalizarEmailCliente } from './customerAccessRules.js';
 
 const fail = (message: string): never => { throw new EntregaKitError(message, 400); };

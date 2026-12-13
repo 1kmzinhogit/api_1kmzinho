@@ -8,7 +8,7 @@ export async function confirmarEntregaKit(id: string, esperadoAtualizadoEm?: unk
   if (esperadoAtualizadoEm !== undefined && (typeof esperadoAtualizadoEm !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(esperadoAtualizadoEm) || !Number.isFinite(Date.parse(esperadoAtualizadoEm)))) {
     throw new EntregaKitError('Versão do pedido inválida. Atualize a consulta.', 400);
   }
-  if (participanteTesteKit(id)) return confirmarEntregaTesteKit(id);
+  if (participanteTesteKit(id)) return confirmarEntregaTesteKit(id, esperadoAtualizadoEm);
   const kitEntregueEm = new Date();
   // A condição é conferida pelo banco na mesma escrita, inclusive entre dois atendentes.
   const resultado = await prisma.pedido.updateMany({

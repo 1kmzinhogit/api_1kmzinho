@@ -17,8 +17,14 @@ export async function verificarPagamentoAdmin(req: Request, res: Response) {
   }
 }
 
+import { participanteTesteKit, obterParticipanteTesteKit } from '../services/kitDeliveryTestService.js';
+
 export async function obterPedidoAdmin(req: Request, res: Response) {
   try {
+    if (participanteTesteKit(String(req.params.id))) {
+      res.setHeader('Cache-Control', 'no-store');
+      return res.json(await obterParticipanteTesteKit(String(req.params.id)));
+    }
     const pedido = await prisma.pedido.findUnique({
       where: { id: String(req.params.id) },
       include: {

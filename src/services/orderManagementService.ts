@@ -1,3 +1,4 @@
+import { participanteTesteKit, alterarParticipanteTesteKit } from './kitDeliveryTestService.js';
 import { randomUUID } from 'node:crypto';
 import { prisma } from '../config/db.js';
 import { EntregaKitError, validarIdPedidoKit } from './kitDeliveryService.js';
@@ -5,6 +6,7 @@ import { validarAtendimento } from './orderManagementRules.js';
 
 export async function alterarInscricaoAdmin(id: string, body: unknown, mode: 'edit' | 'transfer') {
   validarIdPedidoKit(id);
+  if (participanteTesteKit(id)) return alterarParticipanteTesteKit(id, body, mode);
   const change = validarAtendimento(body, mode);
   await prisma.$transaction(async tx => {
     // O bloqueio serializa edições, repasses e a baixa do kit entre atendentes.
