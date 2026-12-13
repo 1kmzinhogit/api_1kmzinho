@@ -2,7 +2,7 @@ import type { Request, Response } from 'express';
 import { confirmarEntregaKit, EntregaKitError, validarIdPedidoKit } from '../services/kitDeliveryService.js';
 import { gerarComprovantePedidoAdmin } from '../services/paymentService.js';
 import { listarEventosDashboard } from '../services/adminDashboardService.js';
-import { EVENTO_TESTE_KITS, participanteTesteKit, participantesTesteKits, reiniciarTesteKits, informacoesTesteKits } from '../services/kitDeliveryTestService.js';
+import { EVENTO_TESTE_KITS, comprovanteParticipanteTesteKit, participanteTesteKit, participantesTesteKits, reiniciarTesteKits, informacoesTesteKits } from '../services/kitDeliveryTestService.js';
 
 export async function eventosEntregaKitAdmin(_req: Request, res: Response) {
   try {
@@ -17,7 +17,7 @@ export async function eventosEntregaKitAdmin(_req: Request, res: Response) {
 
 export async function reiniciarEntregaTesteAdmin(req: Request, res: Response) {
   try {
-    return res.json({ message: 'Entregas do evento de teste reiniciadas.', ...await reiniciarTesteKits(req.body?.confirmacao) });
+    return res.json({ message: 'Entregas, edições e repasses do evento de teste reiniciados.', ...await reiniciarTesteKits(req.body?.confirmacao) });
   } catch (error) {
     if (error instanceof EntregaKitError) return res.status(error.status).json({ erro: error.message });
     console.error('Erro ao reiniciar teste de entrega:', error);
@@ -40,8 +40,9 @@ export async function comprovanteKitAdmin(req: Request, res: Response) {
   try {
     const id = String(req.params.id);
     validarIdPedidoKit(id);
-    if (participanteTesteKit(id)) throw new EntregaKitError('Participantes fictícios não possuem comprovante de pagamento.', 409);
-    const { pdf, numeroInscricao } = await gerarComprovantePedidoAdmin(id);
+    const { pdf, numeroInscricao } = participanteTesteKit(id)
+      ? await comprovanteParticipanteTesteKit(id) : await gerarComprovantePedidoAdmin(id);
+    res.setHeader('Cache-Control', 'no-store');
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `inline; filename="comprovante-inscricao-${numeroInscricao}.pdf"`);
     return res.send(pdf);

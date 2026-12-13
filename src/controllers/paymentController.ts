@@ -150,6 +150,7 @@ export async function baixarComprovantePedido(req: Request, res: Response) {
       email,
     });
 
+    res.setHeader("Cache-Control", "no-store");
     res.setHeader("Content-Type", "application/pdf");
     res.setHeader(
       "Content-Disposition",
