@@ -54,9 +54,10 @@ export async function obterSessaoPainel(req: Request) {
 export function teamRouteAllowed(method: string, path: string) {
   path = path.replace(/\/+$/, '');
   if (method === 'POST' && path === '/admin/auth/logout') return true;
+  if (method === 'POST' && /^\/admin\/pedidos\/[^/]+\/repasse$/.test(path)) return true;
   if (method === 'GET' && ['/admin/auth/session', '/admin/auth/sessao', '/admin/entrega-kits/eventos', '/admin/inscricoes'].includes(path)) return true;
-  if (method === 'GET' && /^\/admin\/pedidos\/[^/]+\/comprovante$/.test(path)) return true;
-  return method === 'PATCH' && /^\/admin\/pedidos\/[^/]+\/kit$/.test(path);
+  if (method === 'GET' && /^\/admin\/pedidos\/[^/]+(?:\/comprovante)?$/.test(path)) return true;
+  return method === 'PATCH' && /^\/admin\/pedidos\/[^/]+\/(?:kit|dados-kit)$/.test(path);
 }
 
 export async function exigirSessaoPainel(req: Request, res: Response, next: NextFunction) {
@@ -73,7 +74,7 @@ export async function exigirSessaoPainel(req: Request, res: Response, next: Next
           return res.status(400).json({ erro: 'Informe os dados de um participante para pesquisar.' });
         }
       }
-      const match = path.match(/^\/admin\/pedidos\/([^/]+)\/(?:kit|comprovante)$/);
+      const match = path.match(/^\/admin\/pedidos\/([^/]+)(?:\/(?:kit|comprovante|dados-kit|repasse))?$/);
       if (match) {
         let id: string;
         try { id = decodeURIComponent(match[1]!); } catch { return res.status(400).json({ erro: 'Inscrição inválida.' }); }

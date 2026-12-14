@@ -122,6 +122,32 @@ test('evento interno encontra Ana por nome completo, parcial e com erro de digit
   }
 });
 
+test('editar participante fictício atualiza todos os campos e buscas sem alterar inscrição ou pagamento', async () => {
+  const initial = await detail();
+  const payload = { ...kit(initial.atualizadoEm), nomePessoa: 'Marina Corrigida', cpf: '90000000175', email: 'corrigida@example.invalid', dataNascimento: '1992-07-12', contato: '00000000000', codigoComprovante: initial.codigoPedido, comprovanteConferido: true };
+  assert.equal((await request(`/admin/pedidos/${id}/dados-kit`, 'PATCH', payload)).status, 200);
+  const current = await detail();
+  for (const key of ['nomePessoa', 'cpf', 'email', 'dataNascimento', 'contato', 'numeroCamisa']) assert.equal(current[key], payload[key as keyof typeof payload]);
+  for (const key of ['id', 'numeroInscricao', 'codigoPedido', 'total', 'status']) assert.equal(current[key], initial[key]);
+  assert.equal((await search(initial.cpf)).total, 0);
+  assert.equal((await (await searchBy({ email: initial.email })).json()).total, 0);
+  for (const filter of [{ cpf: payload.cpf }, { email: payload.email }, { nomeAproximado: payload.nomePessoa }, { dataNascimento: payload.dataNascimento }] as Record<string, string>[]) {
+    assert.equal((await (await searchBy(filter)).json()).pedidos[0].id, id);
+  }
+  assert.equal((await request(`/admin/pedidos/${id}/kit`, 'PATCH', { esperadoAtualizadoEm: initial.atualizadoEm })).status, 409);
+});
+
+test('correção fictícia rejeita código incorreto, CPF duplicado ou fora da lista e e-mail externo', async () => {
+  const initial = await detail();
+  const base = { ...kit(initial.atualizadoEm), email: 'corrigida@example.invalid', codigoComprovante: initial.codigoPedido, comprovanteConferido: true };
+  for (const patch of [{ codigoComprovante: 'OUTRO' }, { cpf: '52998224725' }, { email: 'pessoa@example.com' }]) {
+    assert.equal((await request(`/admin/pedidos/${id}/dados-kit`, 'PATCH', { ...base, ...patch })).status, 400);
+  }
+  states.set(participantesTesteKits[0]!.id, { id: participantesTesteKits[0]!.id, dados: { cpf: '90000000175' }, atualizado_em: new Date() });
+  assert.equal((await request(`/admin/pedidos/${id}/dados-kit`, 'PATCH', { ...base, cpf: '90000000175' })).status, 409);
+  assert.equal((await detail()).cpf, initial.cpf);
+});
+
 test('nome filtra antes da paginação e combina com CPF', async () => {
   const response = await searchBy({ nomeAproximado: 'Ana Atendimento', pagina: '2', limite: '2' });
   const result = await response.json();

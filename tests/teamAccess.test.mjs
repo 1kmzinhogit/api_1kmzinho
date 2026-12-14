@@ -10,6 +10,7 @@ const team = await load('src/services/teamAccessService.ts')
 const authController = await load('src/controllers/adminAuthController.ts')
 const kitController = await load('src/controllers/kitDeliveryController.ts')
 const dashboardController = await load('src/controllers/adminDashboardController.ts')
+const orderController = await load('src/controllers/adminPedidoController.ts')
 process.env.ADMIN_PASSWORD = 'admin-test-password'
 process.env.ADMIN_SECRET_KEY = 'test-signing-secret'
 process.env.ADMIN_AUTH_ENABLED = 'true'
@@ -78,8 +79,8 @@ test('administrador preservado e equipe nunca vira administrador', async () => {
   const legacyCookie = auth.criarCookieSessaoAdmin('kit_delivery', 1).cookie.split(';')[0]
   assert.equal(await team.obterSessaoPainel(request('/admin/auth/session', 'GET', legacyCookie)), null)
 })
-test('bloqueia administração, criação, exclusão, repasse e edição para equipe', async () => {
-  for (const [method, path] of [['GET', '/admin/acesso-equipe'], ['POST', '/admin/acesso-equipe'], ['DELETE', `/admin/acesso-equipe/${ids[0]}`], ['GET', '/admin/dashboard/resumo'], ['PATCH', `/admin/pedidos/${ids[0]}/dados-kit`], ['POST', `/admin/pedidos/${ids[0]}/repasse`]]) {
+test('bloqueia administração, criação e exclusão para equipe', async () => {
+  for (const [method, path] of [['GET', '/admin/acesso-equipe'], ['POST', '/admin/acesso-equipe'], ['DELETE', `/admin/acesso-equipe/${ids[0]}`], ['GET', '/admin/dashboard/resumo'], ['POST', `/admin/pedidos/${ids[0]}/verificar-pagamento`], ['DELETE', `/admin/pedidos/${ids[0]}/teste`]]) {
     const res = response(); await team.exigirSessaoPainel(request(path, method), res, () => assert.fail('Acesso indevido'))
     assert.equal(res.code, 403)
   }
@@ -92,8 +93,8 @@ test('busca exige participante e rejeita evento diferente', async () => {
   req.query = { cpf: '12345678901' }; res = response(); let allowed = false
   await team.exigirSessaoPainel(req, res, () => { allowed = true }); assert.equal(allowed, true); assert.equal(res.locals.teamEvent, 'Evento A')
 })
-test('comprovantes e entregas verificam o evento da inscrição pelo ID', async () => {
-  for (const [method, suffix] of [['GET', 'comprovante'], ['PATCH', 'kit']]) {
+test('detalhe, edição, repasse, comprovante e entrega verificam o evento pelo ID', async () => {
+  for (const [method, suffix] of [['GET', 'comprovante'], ['PATCH', 'kit'], ['GET', ''], ['PATCH', 'dados-kit'], ['POST', 'repasse']]) {
     const denied = response()
     await team.exigirSessaoPainel(request(`/admin/pedidos/${ids[1]}/${suffix}`, method), denied, () => assert.fail('ID de outro evento'))
     assert.equal(denied.code, 403)
@@ -102,10 +103,42 @@ test('comprovantes e entregas verificam o evento da inscrição pelo ID', async 
     assert.equal(allowed, true)
   }
 })
+
+test('edição e repasse fictícios também exigem o evento vinculado e ID válido', async () => {
+  const fakeId = 'e17e6a00-0000-4000-8000-000000000099'
+  for (const [method, suffix] of [['GET', ''], ['PATCH', 'dados-kit'], ['POST', 'repasse']]) {
+    let res = response()
+    await team.exigirSessaoPainel(request(`/admin/pedidos/${fakeId}/${suffix}`, method), res, () => assert.fail('Evento fictício de outro acesso'))
+    assert.equal(res.code, 403)
+    accesses[0].nome_evento = 'TESTE INTERNO — Entrega de kits'
+    let allowed = false
+    res = response()
+    await team.exigirSessaoPainel(request(`/admin/pedidos/${fakeId}/${suffix}`, method), res, () => { allowed = true })
+    assert.equal(allowed, true)
+    accesses[0].nome_evento = 'Evento A'
+    res = response()
+    await team.exigirSessaoPainel(request(`/admin/pedidos/invalido/${suffix}`, method), res, () => assert.fail('ID inválido'))
+    assert.equal(res.code, 400)
+  }
+})
 test('a listagem de eventos retorna apenas o evento vinculado', async () => {
   const res = response(); res.locals.teamEvent = 'Evento B'
   await kitController.eventosEntregaKitAdmin({}, res)
   assert.deepEqual(res.data.eventos.map(event => event.nomeEvento), ['Evento B'])
+})
+
+test('detalhe para edição da equipe lê somente os campos de atendimento', async () => {
+  let query
+  prisma.pedido.findUnique = async args => { query = args; return { id: ids[0], nomeEvento: 'Evento A', nomePessoa: 'Pessoa Teste' } }
+  const res = response(); res.locals.teamEvent = 'Evento A'
+  await orderController.obterPedidoAdmin({ params: { id: ids[0] } }, res)
+  assert.equal(res.code, 200)
+  assert.equal(query.include, undefined)
+  assert.equal(query.select.cpf, true)
+  assert.equal(query.select.email, true)
+  assert.equal(query.select.dataNascimento, true)
+  for (const field of ['pagamentos', 'solicitacoesReembolso', 'referenciaExterna', 'idPagamento']) assert.equal(query.select[field], undefined)
+  assert.equal(res['Cache-Control'], 'no-store')
 })
 test('consulta sem filtro de evento recebe o escopo da sessão no banco', async () => {
   const filters = []
