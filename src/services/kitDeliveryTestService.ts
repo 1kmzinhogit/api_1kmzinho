@@ -5,6 +5,7 @@ import { cenariosTesteAtendimento, cpfsRepasseTeste } from './kitTestScenarios.j
 import { prisma } from '../config/db.js';
 import { EntregaKitError } from './kitDeliveryRules.js';
 import { origemTesteKits, copiaTesteKitsEm, perfisTesteKits } from './kitDeliveryTestData.js';
+import { birthDateVariants, prepareApproximateName } from './participantSearchRules.js';
 
 export const EVENTO_TESTE_KITS = 'TESTE INTERNO — Entrega de kits';
 export const CONFIRMACAO_REINICIAR_KITS = 'REINICIAR TESTE DE ENTREGA';
@@ -78,8 +79,22 @@ export async function obterParticipanteTesteKit(id: string) {
   return (await participantesAtuais(prisma)).find(order => order.id === id);
 }
 
-export async function listarParticipantesTesteKits(cpf: string, pagina: number, limite: number) {
-  const matches = (await participantesAtuais(prisma)).filter(order => order.cpf === cpf.replace(/\D/g, ''));
+type FiltrosParticipanteTeste = { cpf?: string; email?: string; dataNascimento?: string; nomeAproximado?: string };
+
+export async function listarParticipantesTesteKits(consulta: string | FiltrosParticipanteTeste, pagina: number, limite: number) {
+  const filtros = typeof consulta === 'string' ? { cpf: consulta } : consulta;
+  const cpf = filtros.cpf?.replace(/\D/g, '');
+  const email = filtros.email?.trim().toLowerCase();
+  const datas = filtros.dataNascimento ? birthDateVariants(filtros.dataNascimento) : undefined;
+  const matchName = filtros.nomeAproximado ? prepareApproximateName(filtros.nomeAproximado) : undefined;
+  const matches = (await participantesAtuais(prisma)).filter(order => {
+    const identity = order as { email?: string | null; dataNascimento?: string | null };
+    return Boolean(cpf || email || datas || matchName)
+      && (!cpf || order.cpf === cpf)
+      && (!email || identity.email?.toLowerCase() === email)
+      && (!datas || Boolean(identity.dataNascimento && datas.includes(identity.dataNascimento)))
+      && (!matchName || matchName(order.nomePessoa));
+  });
   return { pagina, limite, total: matches.length, totalPaginas: Math.ceil(matches.length / limite),
     pedidos: matches.slice((pagina - 1) * limite, pagina * limite) };
 }

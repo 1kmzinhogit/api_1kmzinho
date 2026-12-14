@@ -67,6 +67,53 @@ before(async () => {
 beforeEach(() => { states.clear(); deliveries.clear(); });
 after(async () => { mock.restoreAll(); await new Promise<void>(resolve => server.close(() => resolve())); });
 
+const searchBy = (filters: Record<string, string>) => request(`/admin/inscricoes?${new URLSearchParams({ nomeEvento: EVENTO_TESTE_KITS, ...filters })}`);
+
+test('evento interno encontra Ana por nome completo, parcial e com erro de digitação', async () => {
+  for (const nomeAproximado of ['Ana Teste Atendimento 01', 'ana atendimento 01', 'Ana Teste Atendimneto 01']) {
+    const response = await searchBy({ nomeAproximado });
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.equal(result.total, 1);
+    assert.equal(result.pedidos[0].cpf, '00000000097');
+  }
+});
+
+test('nome filtra antes da paginação e combina com CPF', async () => {
+  const response = await searchBy({ nomeAproximado: 'Ana Atendimento', pagina: '2', limite: '2' });
+  const result = await response.json();
+  assert.equal(response.status, 200);
+  assert.equal(result.total, 5);
+  assert.equal(result.totalPaginas, 3);
+  assert.deepEqual(result.pedidos.map((order: { cpf: string }) => order.cpf), ['00000000121', '00000000133']);
+  assert.equal((await (await searchBy({ nomeAproximado: 'Ana Atendimento 01', cpf: '00000000098' })).json()).total, 0);
+  assert.equal((await (await searchBy({ nomeAproximado: 'Pessoa Inexistente' })).json()).total, 0);
+});
+
+test('repasse atualiza busca por nome, e-mail e nascimento sem consultar pedidos reais', async () => {
+  const initial = await detail();
+  assert.equal((await request(`/admin/pedidos/${id}/repasse`, 'POST', transfer(initial.atualizadoEm))).status, 200);
+  for (const filters of [
+    { nomeAproximado: 'Marina Teste Repasse' },
+    { email: 'MARINA.REPASSE@example.invalid' },
+    { dataNascimento: '1994-05-12' },
+  ] as Record<string, string>[]) {
+    const response = await searchBy(filters);
+    const result = await response.json();
+    assert.equal(response.status, 200);
+    assert.equal(result.total, 1);
+    assert.equal(result.pedidos[0].id, id);
+  }
+  assert.equal((await (await searchBy({ nomeAproximado: initial.nomePessoa })).json()).total, 0);
+});
+
+test('evento interno rejeita busca vazia e entradas inválidas', async () => {
+  mock.method(console, 'error', () => undefined);
+  for (const filters of [{}, { cpf: '97' }, { nomeAproximado: 'An' }, { email: 'invalido' }, { dataNascimento: '1994-02-31' }] as Record<string, string>[]) {
+    assert.equal((await searchBy(filters)).status, 400);
+  }
+});
+
 test('editar e repassar preserva inscrição e atualiza consulta e conteúdo do PDF', async () => {
   const initial = await detail();
   assert.equal((await request(`/admin/pedidos/${id}/dados-kit`, 'PATCH', kit(initial.atualizadoEm))).status, 200);

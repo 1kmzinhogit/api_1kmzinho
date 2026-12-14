@@ -207,8 +207,8 @@ export async function listarPedidosDashboard(query: Record<string, unknown>) {
   const pagina = numeroPagina(query.pagina, "pagina", 1, Number.MAX_SAFE_INTEGER);
   const limite = numeroPagina(query.limite, "limite", 20, 100);
   if (filtros.nomeEvento === EVENTO_TESTE_KITS) {
-    if (!cpf) throw new Error('CPF inválido. Informe o CPF fictício para consultar o evento de teste.');
-    return listarParticipantesTesteKits(cpf, pagina, limite);
+    if (!cpf && !email && !nascimento && !nome) throw new Error('Consulta inválida. Informe CPF, data de nascimento, e-mail ou nome para consultar o evento de teste.');
+    return listarParticipantesTesteKits({ cpf, email, dataNascimento: nascimento, nomeAproximado: nome }, pagina, limite);
   }
   const where: Prisma.PedidoWhereInput = {
     ...montarWhere(filtros),
