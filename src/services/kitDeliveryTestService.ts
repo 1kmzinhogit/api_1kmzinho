@@ -9,6 +9,7 @@ import { birthDateVariants, prepareApproximateName } from './participantSearchRu
 
 export const EVENTO_TESTE_KITS = 'TESTE INTERNO — Entrega de kits';
 export const CONFIRMACAO_REINICIAR_KITS = 'REINICIAR TESTE DE ENTREGA';
+const versaoPerfisTesteEm = new Date('2026-12-14T19:38:55.000Z');
 let sequencialTeste = 0;
 export const participantesTesteKits = perfisTesteKits.flatMap(({ quantidade, ...profile }) => Array.from({ length: quantidade }, () => {
   const number = ++sequencialTeste;
@@ -18,7 +19,9 @@ export const participantesTesteKits = perfisTesteKits.flatMap(({ quantidade, ...
     nomeEvento: EVENTO_TESTE_KITS,
     codigoPedido: `TESTE-SILVETES-${number}`, numeroInscricao: profile.status === 'APROVADO' ? number : null,
     criadoEm: new Date(copiaTesteKitsEm),
-    email: null, contato: 'Fictício', equipe: 'Equipe de teste',
+    email: `participante.teste${String(number).padStart(2, '0')}@example.invalid`,
+    dataNascimento: `1990-${String((number - 1) % 12 + 1).padStart(2, '0')}-15`,
+    contato: '00000000000', equipe: 'Equipe de teste',
     nomeNaCamisa: 'TESTE', comprovanteEnviadoEm: null, somenteTeste: true,
     itens: profile.itens.map((item, index) => ({ ...item, id: `teste-item-${number}-${index}` })),
   };
@@ -28,6 +31,7 @@ participantesTesteKits.push(...cenariosTesteAtendimento.map(item => ({
   ...participantesTesteKits[0]!,
   id: `e17e6a00-0000-4000-8000-${String(item.numero).padStart(12, '0')}`,
   cpf: item.cpf, nomePessoa: item.nomePessoa, codigoPedido: item.codigoPedido,
+  email: item.emailNovoTitular, dataNascimento: item.dataNascimentoNovoTitular, contato: item.contatoNovoTitular,
   status: item.status, numeroInscricao: item.status === 'APROVADO' ? item.numero : null,
   numeroCamisa: item.numeroCamisa, corCamisa: item.corCamisa, equipe: item.equipe,
   distancia: item.distancia, nomeNaCamisa: item.nomeNaCamisa,
@@ -69,7 +73,7 @@ async function participantesAtuais(client: Client) {
   return participantesTesteKits.map(order => {
     const state = byId.get(order.id);
     return { ...order, ...state?.dados,
-      atualizadoEm: (state?.atualizado_em ?? new Date(copiaTesteKitsEm)).toISOString(),
+      atualizadoEm: new Date(Math.max(state?.atualizado_em.getTime() ?? 0, versaoPerfisTesteEm.getTime())).toISOString(),
       kitEntregueEm: dates.get(order.id) ?? null,
     };
   });
