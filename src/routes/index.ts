@@ -37,6 +37,8 @@ import {
 import { exigirSessaoAdmin } from "../services/adminAuthService.js";
 import { alterarStatusCupomAdmin, listarCorridasCuponsAdmin, listarCuponsAdmin, salvarCupomAdmin } from "../controllers/cupomAdminController.js";
 
+import { exigirSessaoPainel, consultarAcessoEquipe, salvarAcessoEquipe } from '../services/teamAccessService.js';
+
 const router = Router();
 
 router.get("/health", (_req, res) => {
@@ -55,7 +57,9 @@ router.get('/catalogo/disponibilidade', catalogo.availability);
 
 // Painel administrativo (sessão por cookie httpOnly)
 router.post("/admin/auth/login", loginAdmin);
-router.use("/admin", exigirSessaoAdmin);
+router.use("/admin", exigirSessaoPainel);
+router.get('/admin/acesso-equipe', consultarAcessoEquipe);
+router.put('/admin/acesso-equipe', salvarAcessoEquipe);
 router.get('/admin/catalogo/corridas', catalogo.listAdmin);
 router.post('/admin/catalogo/corridas', catalogo.save);
 router.put('/admin/catalogo/corridas/:id', catalogo.save);

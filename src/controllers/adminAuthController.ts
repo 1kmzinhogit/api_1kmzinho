@@ -3,18 +3,20 @@ import {
   autenticarSenhaAdmin,
   criarCookieSessaoAdmin,
   limparCookieSessaoAdmin,
-  obterSessaoAdmin,
 } from "../services/adminAuthService.js";
 
-export function loginAdmin(req: Request, res: Response) {
-  try {
-    if (!autenticarSenhaAdmin(req.body?.password ?? req.body?.senha)) {
-      return res.status(401).json({ erro: "Senha inválida." });
-    }
+import { autenticarEquipe, obterSessaoPainel } from '../services/teamAccessService.js';
 
-    const sessao = criarCookieSessaoAdmin();
+export async function loginAdmin(req: Request, res: Response) {
+  try {
+    const senha = req.body?.password ?? req.body?.senha;
+    const admin = autenticarSenhaAdmin(senha);
+    const equipe = admin ? null : await autenticarEquipe(senha);
+    if (!admin && !equipe) return res.status(401).json({ erro: "Senha inválida." });
+    const role = admin ? 'admin' : 'kit_delivery';
+    const sessao = criarCookieSessaoAdmin(role, equipe?.revision);
     res.setHeader("Set-Cookie", sessao.cookie);
-    return res.status(200).json({ authenticated: true, expiresAt: sessao.expiraEm });
+    return res.status(200).json({ authenticated: true, expiresAt: sessao.expiraEm, role });
   } catch (error) {
     console.error("Erro ao autenticar painel administrativo:", error);
     return res.status(500).json({ erro: "Autenticação do painel não configurada." });
@@ -26,8 +28,9 @@ export function logoutAdmin(_req: Request, res: Response) {
   return res.status(200).json({ success: true });
 }
 
-export function sessaoAdmin(req: Request, res: Response) {
-  const sessao = obterSessaoAdmin(req);
+export async function sessaoAdmin(req: Request, res: Response) {
+  const sessao = await obterSessaoPainel(req);
+  const role = sessao?.role;
   if (!sessao) {
     return res.status(401).json({
       authenticated: false,
@@ -35,5 +38,5 @@ export function sessaoAdmin(req: Request, res: Response) {
     });
   }
 
-  return res.status(200).json({ authenticated: true, expiresAt: sessao.expiraEm });
+  return res.status(200).json({ authenticated: true, expiresAt: sessao.expiraEm, role });
 }
