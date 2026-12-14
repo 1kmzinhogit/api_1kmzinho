@@ -7,6 +7,8 @@ const DURACAO_SESSAO_MS = 8 * 60 * 60 * 1000;
 type SessaoAdmin = {
   expiraEm: number;
   nonce: string;
+  role?: "admin" | "kit_delivery";
+  revision?: number;
 };
 
 export function autenticarSenhaAdmin(senha: unknown) {
@@ -25,11 +27,13 @@ export function autenticarSenhaAdmin(senha: unknown) {
   return compararComSeguranca(senha, senhaConfigurada);
 }
 
-export function criarCookieSessaoAdmin() {
+export function criarCookieSessaoAdmin(role: "admin" | "kit_delivery" = "admin", revision?: number) {
   const segredo = obterSegredo();
   const sessao: SessaoAdmin = {
     expiraEm: Date.now() + DURACAO_SESSAO_MS,
     nonce: randomUUID(),
+    role,
+    ...(revision === undefined ? {} : { revision }),
   };
   const payload = Buffer.from(JSON.stringify(sessao)).toString("base64url");
   const assinatura = assinar(payload, segredo);
@@ -45,10 +49,10 @@ export function limparCookieSessaoAdmin() {
 
 export function sessaoAdminValida(req: Request) {
   if (!autenticacaoAdminHabilitada()) return false;
-  return Boolean(obterSessaoAdmin(req));
+  return obterSessaoAdmin(req)?.role === "admin";
 }
 
-export function obterSessaoAdmin(req: Request): { expiraEm: Date } | null {
+export function obterSessaoAdmin(req: Request): { expiraEm: Date; role: "admin" | "kit_delivery"; revision?: number } | null {
   if (!autenticacaoAdminHabilitada()) return null;
   try {
     const valor = lerCookie(req.headers.cookie, NOME_COOKIE);
@@ -60,8 +64,9 @@ export function obterSessaoAdmin(req: Request): { expiraEm: Date } | null {
     }
 
     const sessao = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as SessaoAdmin;
+    if (sessao.role !== undefined && sessao.role !== 'admin' && sessao.role !== 'kit_delivery') return null;
     return typeof sessao.expiraEm === "number" && sessao.expiraEm > Date.now()
-      ? { expiraEm: new Date(sessao.expiraEm) }
+      ? { expiraEm: new Date(sessao.expiraEm), role: sessao.role ?? "admin", revision: sessao.revision }
       : null;
   } catch {
     return null;
