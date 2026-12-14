@@ -7,8 +7,9 @@ import { EVENTO_TESTE_KITS, comprovanteParticipanteTesteKit, participanteTesteKi
 export async function eventosEntregaKitAdmin(_req: Request, res: Response) {
   try {
     const eventos = await listarEventosDashboard();
-    return res.json({ eventos: [...eventos, { nomeEvento: EVENTO_TESTE_KITS, lotes: [], somentePainel: true,
-      cpfsTeste: participantesTesteKits.map(order => order.cpf), ...informacoesTesteKits }] });
+    const todos = [...eventos, { nomeEvento: EVENTO_TESTE_KITS, lotes: [], somentePainel: true,
+      cpfsTeste: participantesTesteKits.map(order => order.cpf), ...informacoesTesteKits }];
+    return res.json({ eventos: res.locals.teamEvent ? todos.filter(evento => evento.nomeEvento === res.locals.teamEvent) : todos });
   } catch (error) {
     console.error('Erro ao listar eventos de entrega:', error);
     return res.status(500).json({ erro: 'Não foi possível carregar os eventos de entrega.' });

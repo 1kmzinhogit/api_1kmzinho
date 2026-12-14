@@ -14,9 +14,9 @@ export async function loginAdmin(req: Request, res: Response) {
     const equipe = admin ? null : await autenticarEquipe(senha);
     if (!admin && !equipe) return res.status(401).json({ erro: "Senha inválida." });
     const role = admin ? 'admin' : 'kit_delivery';
-    const sessao = criarCookieSessaoAdmin(role, equipe?.revision);
+    const sessao = criarCookieSessaoAdmin(role, equipe?.revision, equipe?.id);
     res.setHeader("Set-Cookie", sessao.cookie);
-    return res.status(200).json({ authenticated: true, expiresAt: sessao.expiraEm, role });
+    return res.status(200).json({ authenticated: true, expiresAt: sessao.expiraEm, role, nomeEvento: equipe?.nome_evento });
   } catch (error) {
     console.error("Erro ao autenticar painel administrativo:", error);
     return res.status(500).json({ erro: "Autenticação do painel não configurada." });
@@ -38,5 +38,5 @@ export async function sessaoAdmin(req: Request, res: Response) {
     });
   }
 
-  return res.status(200).json({ authenticated: true, expiresAt: sessao.expiraEm, role });
+  return res.status(200).json({ authenticated: true, expiresAt: sessao.expiraEm, role, nomeEvento: sessao.nomeEvento });
 }

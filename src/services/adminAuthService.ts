@@ -9,6 +9,7 @@ type SessaoAdmin = {
   nonce: string;
   role?: "admin" | "kit_delivery";
   revision?: number;
+  accessId?: string;
 };
 
 export function autenticarSenhaAdmin(senha: unknown) {
@@ -27,12 +28,13 @@ export function autenticarSenhaAdmin(senha: unknown) {
   return compararComSeguranca(senha, senhaConfigurada);
 }
 
-export function criarCookieSessaoAdmin(role: "admin" | "kit_delivery" = "admin", revision?: number) {
+export function criarCookieSessaoAdmin(role: "admin" | "kit_delivery" = "admin", revision?: number, accessId?: string) {
   const segredo = obterSegredo();
   const sessao: SessaoAdmin = {
     expiraEm: Date.now() + DURACAO_SESSAO_MS,
     nonce: randomUUID(),
     role,
+    accessId,
     ...(revision === undefined ? {} : { revision }),
   };
   const payload = Buffer.from(JSON.stringify(sessao)).toString("base64url");
@@ -52,7 +54,7 @@ export function sessaoAdminValida(req: Request) {
   return obterSessaoAdmin(req)?.role === "admin";
 }
 
-export function obterSessaoAdmin(req: Request): { expiraEm: Date; role: "admin" | "kit_delivery"; revision?: number } | null {
+export function obterSessaoAdmin(req: Request): { expiraEm: Date; role: "admin" | "kit_delivery"; revision?: number; accessId?: string } | null {
   if (!autenticacaoAdminHabilitada()) return null;
   try {
     const valor = lerCookie(req.headers.cookie, NOME_COOKIE);
@@ -66,7 +68,7 @@ export function obterSessaoAdmin(req: Request): { expiraEm: Date; role: "admin" 
     const sessao = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as SessaoAdmin;
     if (sessao.role !== undefined && sessao.role !== 'admin' && sessao.role !== 'kit_delivery') return null;
     return typeof sessao.expiraEm === "number" && sessao.expiraEm > Date.now()
-      ? { expiraEm: new Date(sessao.expiraEm), role: sessao.role ?? "admin", revision: sessao.revision }
+      ? { expiraEm: new Date(sessao.expiraEm), role: sessao.role ?? "admin", revision: sessao.revision, accessId: sessao.accessId }
       : null;
   } catch {
     return null;

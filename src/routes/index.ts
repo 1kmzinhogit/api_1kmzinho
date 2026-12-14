@@ -37,7 +37,7 @@ import {
 import { exigirSessaoAdmin } from "../services/adminAuthService.js";
 import { alterarStatusCupomAdmin, listarCorridasCuponsAdmin, listarCuponsAdmin, salvarCupomAdmin } from "../controllers/cupomAdminController.js";
 
-import { exigirSessaoPainel, consultarAcessoEquipe, salvarAcessoEquipe } from '../services/teamAccessService.js';
+import { exigirSessaoPainel, consultarAcessoEquipe, salvarAcessoEquipe, excluirAcessoEquipe } from '../services/teamAccessService.js';
 
 const router = Router();
 
@@ -59,7 +59,9 @@ router.get('/catalogo/disponibilidade', catalogo.availability);
 router.post("/admin/auth/login", loginAdmin);
 router.use("/admin", exigirSessaoPainel);
 router.get('/admin/acesso-equipe', consultarAcessoEquipe);
-router.put('/admin/acesso-equipe', salvarAcessoEquipe);
+router.post('/admin/acesso-equipe', salvarAcessoEquipe);
+router.put('/admin/acesso-equipe/:accessId', salvarAcessoEquipe);
+router.delete('/admin/acesso-equipe/:accessId', excluirAcessoEquipe);
 router.get('/admin/catalogo/corridas', catalogo.listAdmin);
 router.post('/admin/catalogo/corridas', catalogo.save);
 router.put('/admin/catalogo/corridas/:id', catalogo.save);
