@@ -226,7 +226,8 @@ test('25 mesas simultâneas só registram uma entrega fictícia', async () => {
   });
   mock.method(prisma.entregaKitTeste, 'findMany', async () => [...dates].map(([id, kitEntregueEm]) => ({ id, kitEntregueEm })));
   const fake = participantesTesteKits[0]!;
-  const responses = await Promise.all(Array.from({ length: 25 }, () => fetch(`${origin}/admin/pedidos/${fake.id}/kit`, { method: 'PATCH', headers: headers(), body: JSON.stringify({ esperadoAtualizadoEm: informacoesTesteKits.copiaTesteEm }) })));
+  const current = await (await fetch(`${origin}/admin/pedidos/${fake.id}`, { headers: headers() })).json();
+  const responses = await Promise.all(Array.from({ length: 25 }, () => fetch(`${origin}/admin/pedidos/${fake.id}/kit`, { method: 'PATCH', headers: headers(), body: JSON.stringify({ esperadoAtualizadoEm: current.atualizadoEm }) })));
   assert.equal(responses.filter(response => response.status === 200).length, 1);
   assert.equal(responses.filter(response => response.status === 409).length, 24);
   assert.equal(dates.size, 1);
@@ -267,8 +268,9 @@ test('cópia da Silvetes usa identidades fictícias, preserva volume e não inve
     assert.match(order.cpf, /^00000000\d{3}$/);
     assert.match(order.codigoPedido, /^TESTE-SILVETES-/);
     assert.equal(order.nomeEvento, EVENTO_TESTE_KITS);
-    assert.equal(order.email, null);
-    assert.equal(order.contato, 'Fictício');
+    assert.match(order.email, /^participante\.teste\d+@example\.invalid$/);
+    assert.match(order.dataNascimento, /^1990-\d{2}-15$/);
+    assert.equal(order.contato, '00000000000');
     assert.equal(Boolean(order.numeroCamisa), false);
     assert.equal(order.somenteTeste, true);
     assert.equal('idPagamento' in order, false);

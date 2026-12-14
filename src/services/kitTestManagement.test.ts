@@ -69,6 +69,49 @@ after(async () => { mock.restoreAll(); await new Promise<void>(resolve => server
 
 const searchBy = (filters: Record<string, string>) => request(`/admin/inscricoes?${new URLSearchParams({ nomeEvento: EVENTO_TESTE_KITS, ...filters })}`);
 
+test('todos os perfis fictícios têm e-mail único, nascimento e telefone sintéticos', () => {
+  assert.equal(new Set(participantesTesteKits.map(order => order.email)).size, 156);
+  for (const order of participantesTesteKits) {
+    assert.match(order.email, /^[^\s@]+@example\.invalid$/);
+    assert.match(order.dataNascimento, /^1990-\d{2}-15$/);
+    assert.equal(order.contato, '00000000000');
+  }
+});
+
+test('os 60 e-mails da relação encontram os mesmos cadastros que CPF, nome e nascimento', async () => {
+  for (const scenario of cenariosTesteAtendimento) {
+    const byEmailResponse = await searchBy({ email: scenario.emailNovoTitular.toUpperCase() });
+    assert.equal(byEmailResponse.status, 200);
+    const byEmail = await byEmailResponse.json();
+    assert.equal(byEmail.total, 1);
+    const order = byEmail.pedidos[0];
+    assert.equal(order.nomePessoa, scenario.nomePessoa);
+    assert.equal(order.cpf, scenario.cpf);
+    assert.equal(order.email, scenario.emailNovoTitular);
+    assert.equal(order.dataNascimento, scenario.dataNascimentoNovoTitular);
+    assert.equal(order.contato, scenario.contatoNovoTitular);
+    const byIdentity = await (await searchBy({ cpf: scenario.cpf, nomeAproximado: scenario.nomePessoa, dataNascimento: scenario.dataNascimentoNovoTitular })).json();
+    assert.equal(byIdentity.total, 1);
+    assert.equal(byIdentity.pedidos[0].id, order.id);
+  }
+});
+
+test('completar perfis preserva repasses e entregas existentes e invalida conferência antiga', async () => {
+  const oldVersion = '2026-12-13T12:00:00.000Z';
+  states.set(id, { id, dados: { nomePessoa: 'Marina Preservada', cpf: '90000000175', email: 'preservado@example.invalid', dataNascimento: '1994-05-12', contato: '00000000000' }, atualizado_em: new Date(oldVersion) });
+  const deliveredAt = new Date('2026-12-13T13:00:00.000Z');
+  deliveries.set(id, deliveredAt);
+  const current = await detail();
+  assert.equal(current.nomePessoa, 'Marina Preservada');
+  assert.equal(current.email, 'preservado@example.invalid');
+  assert.equal(current.dataNascimento, '1994-05-12');
+  assert.equal(current.kitEntregueEm, deliveredAt.toISOString());
+  assert.notEqual(current.atualizadoEm, oldVersion);
+  assert.equal((await (await searchBy({ email: 'preservado@example.invalid' })).json()).pedidos[0].id, id);
+  deliveries.clear();
+  assert.equal((await request(`/admin/pedidos/${id}/kit`, 'PATCH', { esperadoAtualizadoEm: oldVersion })).status, 409);
+});
+
 test('evento interno encontra Ana por nome completo, parcial e com erro de digitação', async () => {
   for (const nomeAproximado of ['Ana Teste Atendimento 01', 'ana atendimento 01', 'Ana Teste Atendimneto 01']) {
     const response = await searchBy({ nomeAproximado });
