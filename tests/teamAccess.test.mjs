@@ -258,3 +258,39 @@ test('nome incompleto e CPF inválido não são persistidos; equipe não consult
   await team.exigirSessaoPainel(request('/admin/entrega-kits/aprovacoes'), res, () => assert.fail('Histórico privado'))
   assert.equal(res.code, 403)
 });
+
+test('relogin preenche campos lembrados, mas continua exigindo confirmação da nova sessão', async () => {
+  autoIdentified = false
+  const { identificarOperadorKit } = await load('src/services/kitOperatorService.ts')
+  const firstCookie = cookie()
+  const identification = request('/admin/auth/identificacao', 'POST', firstCookie)
+  identification.body = { nomeCompleto: 'Operador Teste', cpf: '52998224725' }
+  const saved = response(); await identificarOperadorKit(identification, saved)
+  const remembered = saved['Set-Cookie'].split(';')[0]
+  const login = response()
+  await authController.loginAdmin({ headers: { cookie: remembered }, body: { password: 'team-password-0' } }, login)
+  assert.deepEqual(login.data.identificacaoSalva, { nomeCompleto: 'Operador Teste', cpf: '52998224725' })
+  assert.equal(login.data.identificacaoObrigatoria, true)
+  assert.equal(login.data.operador, null)
+  const newCookie = login['Set-Cookie'].split(';')[0]
+  const res = response()
+  await team.exigirSessaoPainel(request(`/admin/pedidos/${ids[0]}/kit`, 'PATCH', newCookie + '; ' + remembered), res, () => assert.fail('Lembrar não autoriza entrega'))
+  assert.equal(res.code, 403)
+});
+
+test('histórico com filtro permanece exclusivo do acesso principal', async () => {
+  const req = request(`/admin/entrega-kits/aprovacoes?acessoId=${ids[0]}`)
+  const res = response()
+  await team.exigirSessaoPainel(req, res, () => assert.fail('Equipe não pode ler histórico'))
+  assert.equal(res.code, 403)
+});
+
+test('sair preserva os campos da identificação existente para o próximo login', async () => {
+  const logout = response(); await authController.logoutAdmin(request('/admin/auth/logout', 'POST'), logout)
+  assert.match(logout['Set-Cookie'][0], /Max-Age=0/)
+  const remembered = logout['Set-Cookie'][1].split(';')[0]
+  const login = response()
+  await authController.loginAdmin({ headers: { cookie: remembered }, body: { password: 'team-password-0' } }, login)
+  assert.deepEqual(login.data.identificacaoSalva, { nomeCompleto: 'Operador Teste', cpf: '52998224725' })
+  assert.equal(login.data.identificacaoObrigatoria, true)
+});

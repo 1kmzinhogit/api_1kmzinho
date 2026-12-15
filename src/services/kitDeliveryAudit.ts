@@ -25,7 +25,11 @@ export async function registrarAprovacaoKit(tx: Prisma.TransactionClient, id: st
 
 export async function listarAprovacoesKits(req: Request, res: Response) {
   const pagina = req.query.pagina === undefined ? 1 : Number(req.query.pagina);
+  const acessoId = req.query.acessoId === undefined ? null : req.query.acessoId;
   if (!Number.isSafeInteger(pagina) || pagina < 1 || pagina > 100000) return res.status(400).json({ erro: 'Página inválida.' });
+  if (acessoId !== null && (typeof acessoId !== 'string' || !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(acessoId))) {
+    return res.status(400).json({ erro: 'Perfil de entrega inválido.' });
+  }
   try {
     const offset = (pagina - 1) * 50;
     const [rows, totals] = await Promise.all([
@@ -34,8 +38,10 @@ export async function listarAprovacoesKits(req: Request, res: Response) {
         a.entregue_em AS "entregueEm", a.perfil, a.nome_operador AS "nomeOperador", a.cpf_operador AS "cpfOperador",
         a.acesso_id AS "acessoId", e.nome AS "nomeAcesso"
         FROM aprovacoes_entrega_kits a LEFT JOIN acessos_equipe_kits e ON e.id = a.acesso_id
+        WHERE (${acessoId}::uuid IS NULL OR a.acesso_id = ${acessoId}::uuid)
         ORDER BY a.entregue_em DESC, a.id DESC LIMIT 50 OFFSET ${offset}`,
-      prisma.$queryRaw<Array<{ total: bigint }>>`SELECT count(*) AS total FROM aprovacoes_entrega_kits`,
+      prisma.$queryRaw<Array<{ total: bigint }>>`SELECT count(*) AS total FROM aprovacoes_entrega_kits
+        WHERE (${acessoId}::uuid IS NULL OR acesso_id = ${acessoId}::uuid)`,
     ]);
     res.setHeader('Cache-Control', 'no-store');
     return res.json({ aprovacoes: rows, pagina, total: Number(totals[0]?.total ?? 0), totalPaginas: Math.ceil(Number(totals[0]?.total ?? 0) / 50) });
