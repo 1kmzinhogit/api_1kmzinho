@@ -34,6 +34,7 @@ const pagamentoBase = { id: 123, external_reference: idPedido, status: 'approved
 function resposta() {
   const state = { code: 200, body: undefined as unknown, headers: {} as Record<string, string> };
   const res = {
+    locals: {},
     status(code: number) { state.code = code; return res; },
     sendStatus(code: number) { state.code = code; return res; },
     json(body: unknown) { state.body = body; return res; },
@@ -112,6 +113,65 @@ test('cancelamento de outra tentativa não marca reembolso da compra aprovada co
   assert.equal(writes.mock.callCount(), 0);
 });
 
+test('Pix antigo expirado e repetido preserva compra paga; só estorno real processa reembolso', async () => {
+  let atual: any = { ...pedidoBase };
+  const pagamentos = new Map<string, any>();
+  const writes: unknown[][] = [];
+  const tx = {
+    $executeRaw: async (...args: unknown[]) => { writes.push(args); return 1; },
+    pedido: {
+      findUniqueOrThrow: async () => atual,
+      findFirst: async () => ({ numeroInscricao: 7 }),
+      update: async ({ data }: any) => { atual = { ...atual, ...data }; return atual; },
+    },
+    configLote: { findFirst: async () => ({ id: 'historico', viradaPorCapacidade: false }) },
+    pagamento: {
+      findUnique: async ({ where }: any) => pagamentos.get(where.idPagamentoMp) ?? null,
+      upsert: async ({ where, create, update }: any) => {
+        const registro = pagamentos.has(where.idPagamentoMp) ? update : create;
+        pagamentos.set(where.idPagamentoMp, registro);
+        return registro;
+      },
+    },
+  };
+  mock.method(prisma.pedido, 'findUnique', async () => atual);
+  mock.method(prisma, '$transaction', async (fn: any) => fn(tx));
+  mock.method(prisma, '$executeRaw', async (...args: unknown[]) => { writes.push(args); return 1; });
+  mock.method(Preference.prototype, 'get', async () => ({ collector_id: 456 }));
+  let antigo = 'pending';
+  let pago = 'approved';
+  mock.method(Payment.prototype, 'get', async ({ id }: any) => ({ ...pagamentoBase,
+    id: Number(id), status: id === '999' ? antigo : pago,
+    ...(id === '123' ? { date_approved: '2026-12-04T00:50:22-03:00' } : {}),
+  }));
+  await processarWebhookPagamento('999');
+  await processarWebhookPagamento('123');
+  antigo = 'cancelled';
+  await processarWebhookPagamento('999');
+  await processarWebhookPagamento('999');
+  await processarWebhookPagamento('123');
+  assert.equal(atual.status, 'APROVADO');
+  assert.equal(atual.idPagamento, '123');
+  assert.equal(atual.numeroInscricao, 8);
+  assert.equal(writes.filter(args => String(args[0]).includes('UPDATE solicitacoes_reembolso')).length, 0);
+  assert.equal(writes.filter(args => String(args[0]).includes('INSERT INTO fila_pagamentos')).length, 1);
+  pago = 'refunded';
+  await processarWebhookPagamento('123');
+  assert.equal(atual.status, 'CANCELADO');
+  assert.equal(atual.idPagamento, '123');
+  assert.equal(writes.filter(args => String(args[0]).includes('UPDATE solicitacoes_reembolso')).length, 1);
+});
+
+test('expiração do próprio Pix não confirma solicitação de reembolso', async () => {
+  mock.method(prisma.pedido, 'findUnique', async () => ({ ...pedidoBase, idPagamento: '123' }));
+  mock.method(Payment.prototype, 'get', async () => ({ ...pagamentoBase, status: 'cancelled', status_detail: 'expired' }));
+  mock.method(Preference.prototype, 'get', async () => ({ collector_id: 456 }));
+  mock.method(prisma, '$transaction', async () => ({ status: 'CANCELADO', idPagamento: '123' }));
+  const writes = mock.method(prisma, '$executeRaw', async () => 1);
+  await processarWebhookPagamento('123');
+  assert.equal(writes.mock.callCount(), 0);
+});
+
 test('valor ou conta divergente não chega à transação de confirmação', async () => {
   mock.method(prisma.pedido, 'findUnique', async () => ({ ...pedidoBase }));
   mock.method(Preference.prototype, 'get', async () => ({ collector_id: 456 }));
@@ -155,6 +215,54 @@ test('reconciliação consulta referência exata e prioriza aprovação entre te
   await reconciliarPedidoPendente(idPedido);
   assert.equal(search.mock.calls[0].arguments[0]?.options?.external_reference, idPedido);
   assert.deepEqual(payment.mock.calls[0].arguments[0], { id: '123' });
+});
+
+test('pedido cancelado por tentativa expirada recupera outro pagamento aprovado', async () => {
+  const pedido = { ...pedidoBase, status: 'CANCELADO', idPagamento: '999', pagamentos: [{ idPagamentoMp: '123', status: 'APROVADO' }] };
+  mock.method(prisma.pedido, 'findUnique', async () => pedido);
+  const payment = mock.method(Payment.prototype, 'get', async ({ id }: any) => id === '999'
+    ? { ...pagamentoBase, id: 999, status: 'cancelled', status_detail: 'expired', date_approved: null }
+    : { ...pagamentoBase });
+  const search = mock.method(Payment.prototype, 'search', async () => ({ results: [{ ...pagamentoBase }] }));
+  mock.method(Preference.prototype, 'get', async () => ({ collector_id: 456 }));
+  mock.method(prisma, '$transaction', async () => ({ status: 'APROVADO', idPagamento: '123' }));
+  assert.deepEqual(await verificarPagamentoPedido(idPedido), { resultadoVerificacaoPagamento: 'APROVADO' });
+  assert.equal(search.mock.callCount(), 0);
+  assert.deepEqual(payment.mock.calls.map(call => call.arguments[0]), [{ id: '999' }, { id: '123' }, { id: '123' }]);
+});
+
+test('cancelamento sem histórico aprovado busca outra tentativa pela referência exata', async () => {
+  mock.method(prisma.pedido, 'findUnique', async () => ({ ...pedidoBase, status: 'CANCELADO', idPagamento: '999', pagamentos: [] }));
+  mock.method(Payment.prototype, 'get', async ({ id }: any) => id === '999'
+    ? { ...pagamentoBase, id: 999, status: 'cancelled', date_approved: null }
+    : { ...pagamentoBase });
+  const search = mock.method(Payment.prototype, 'search', async () => ({ results: [{ ...pagamentoBase }] }));
+  mock.method(Preference.prototype, 'get', async () => ({ collector_id: 456 }));
+  mock.method(prisma, '$transaction', async () => ({ status: 'APROVADO', idPagamento: '123' }));
+  assert.deepEqual(await verificarPagamentoPedido(idPedido), { resultadoVerificacaoPagamento: 'APROVADO' });
+  assert.equal(search.mock.calls[0].arguments[0]?.options?.external_reference, idPedido);
+});
+
+test('histórico local aprovado não substitui validação atual do recebedor e valor', async () => {
+  mock.method(prisma.pedido, 'findUnique', async () => ({ ...pedidoBase, status: 'CANCELADO', idPagamento: '999', pagamentos: [{ idPagamentoMp: '123', status: 'APROVADO' }] }));
+  mock.method(Payment.prototype, 'get', async ({ id }: any) => id === '999'
+    ? { ...pagamentoBase, id: 999, status: 'cancelled', date_approved: null }
+    : { ...pagamentoBase, transaction_amount: 1 });
+  mock.method(Preference.prototype, 'get', async () => ({ collector_id: 456 }));
+  const transaction = mock.method(prisma, '$transaction', async () => { throw new Error('Escrita indevida'); });
+  await assert.rejects(verificarPagamentoPedido(idPedido), /Valor do pagamento divergente/);
+  assert.equal(transaction.mock.callCount(), 0);
+});
+
+test('reembolso confirmado mantém a conferência vinculada ao próprio pagamento', async () => {
+  mock.method(prisma.pedido, 'findUnique', async () => ({ ...pedidoBase, status: 'CANCELADO', idPagamento: '123' }));
+  mock.method(Payment.prototype, 'get', async () => ({ ...pagamentoBase, status: 'refunded', date_approved: '2026-12-04T00:50:22-03:00' }));
+  const search = mock.method(Payment.prototype, 'search', async () => { throw new Error('Busca indevida'); });
+  mock.method(Preference.prototype, 'get', async () => ({ collector_id: 456 }));
+  mock.method(prisma, '$transaction', async () => ({ status: 'CANCELADO', idPagamento: '123' }));
+  mock.method(prisma, '$executeRaw', async () => 1);
+  assert.deepEqual(await verificarPagamentoPedido(idPedido), { resultadoVerificacaoPagamento: 'CANCELADO' });
+  assert.equal(search.mock.callCount(), 0);
 });
 
 test('falha no worker mantém tarefa com nova tentativa e sem apagar o evento', async () => {

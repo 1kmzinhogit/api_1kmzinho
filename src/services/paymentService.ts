@@ -804,7 +804,7 @@ async function sincronizarPagamentoMp(pagamentoMp: Awaited<ReturnType<Payment['g
     respostaRaw: pagamentoMp as object,
   });
 
-  if (!pedidoSincronizado.pagamentoExcedente && statusMapeado === "CANCELADO" && pedidoSincronizado.status === 'CANCELADO' && pedidoSincronizado.idPagamento === String(pagamentoMp.id)) {
+  if (!pedidoSincronizado.pagamentoExcedente && ['refunded', 'charged_back'].includes(status ?? '') && pedidoSincronizado.status === 'CANCELADO' && pedidoSincronizado.idPagamento === String(pagamentoMp.id)) {
     await marcarSolicitacoesPendentesComoProcessadas(pedido.id);
   }
 
@@ -859,7 +859,7 @@ export async function processarWebhookPagamentoSimulado(params: {
     respostaRaw,
   });
 
-  if (statusMapeado === "CANCELADO" && pedidoSincronizado.status === 'CANCELADO' && pedidoSincronizado.idPagamento === params.idPagamentoMp) {
+  if (['refunded', 'charged_back'].includes(params.statusMp) && pedidoSincronizado.status === 'CANCELADO' && pedidoSincronizado.idPagamento === params.idPagamentoMp) {
     await marcarSolicitacoesPendentesComoProcessadas(pedido.id);
   }
 
@@ -997,7 +997,21 @@ export async function verificarPagamentoPedido(idPedido: string) {
       catch (error) { if ((error as { status?: number }).status !== 404) throw error; }
     }
     // Uma compra já confirmada deve ser conferida pelo seu próprio pagamento.
-    if (!candidatos.length || !['APROVADO', 'CANCELADO'].includes(pedido.status)) {
+    // Uma tentativa não paga cancelada pode ocultar outra tentativa aprovada no histórico antigo.
+    const cancelamentoSemPagamento = pedido.status === 'CANCELADO'
+      && pagamentoDireto?.status === 'cancelled' && !pagamentoDireto.date_approved;
+    if (cancelamentoSemPagamento) {
+      for (const historico of pedido.pagamentos ?? []) {
+        if (historico.status !== 'APROVADO' || historico.idPagamentoMp === idConhecido) continue;
+        try {
+          const confirmado = await cliente.get({ id: historico.idPagamentoMp });
+          if (confirmado.external_reference !== pedido.referenciaExterna) throw new Error('Referência do pagamento divergente.');
+          candidatos.push(confirmado);
+        } catch (error) { if ((error as { status?: number }).status !== 404) throw error; }
+      }
+    }
+    if (!candidatos.length || !['APROVADO', 'CANCELADO'].includes(pedido.status)
+      || (cancelamentoSemPagamento && !candidatos.some(p => p.status === 'approved'))) {
       let offset = 0;
       while (true) {
         const busca = await cliente.search({ options: { external_reference: pedido.referenciaExterna, sort: 'date_created', criteria: 'desc', limit: 100, offset } });

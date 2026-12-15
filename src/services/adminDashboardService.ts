@@ -3,6 +3,7 @@ import { type Prisma, type StatusPedido } from "@prisma/client";
 import { prisma } from "../config/db.js";
 import { listarStatusLotes } from "./paymentService.js";
 import { obterDataPagamento } from "./paymentSyncRules.js";
+import { obterInfoReembolso } from './paymentRefundInfo.js';
 import { gerarVariacoesCpf } from "./customerAccessRules.js";
 import { birthDateVariants, prepareApproximateName } from "./participantSearchRules.js";
 import { EVENTO_TESTE_KITS, listarParticipantesTesteKits } from './kitDeliveryTestService.js';
@@ -246,7 +247,7 @@ export async function listarPedidosDashboard(query: Record<string, unknown>) {
       take: limite,
       select: {
         aprovadoEm: true, pagamentoVerificadoEm: true, pagamentoSincronizadoEm: true, resultadoVerificacaoPagamento: true,
-        pagamentos: { where: { status: 'APROVADO' }, orderBy: { criadoEm: 'asc' }, take: 1, select: { status: true, criadoEm: true } },
+        pagamentos: { orderBy: { criadoEm: 'asc' }, select: { status: true, criadoEm: true, respostaRaw: true } },
         id: true, codigoPedido: true, numeroInscricao: true, status: true, nomePessoa: true,
         email: true, contato: true, nomeEvento: true, distancia: true, lote: true,
         categoria: true, equipe: true, numeroCamisa: true, corCamisa: true,
@@ -258,7 +259,8 @@ export async function listarPedidosDashboard(query: Record<string, unknown>) {
   ]);
   return {
     pagina, limite, total, totalPaginas: Math.ceil(total / limite),
-    pedidos: pedidos.map(({ pagamentos, ...pedido }) => ({ ...pedido, ...obterDataPagamento(pedido, pagamentos) })),
+    pedidos: pedidos.map(({ pagamentos, ...pedido }) => ({ ...pedido, ...obterDataPagamento(pedido, pagamentos),
+      ...obterInfoReembolso(pagamentos, pedido.total) })),
   };
 }
 
