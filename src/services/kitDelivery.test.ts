@@ -86,6 +86,20 @@ test('CPF com e sem pontuação usa correspondência exata, evento e todas as da
   }
 });
 
+test('consulta de kits mostra data do reembolso confirmado sem expor dados brutos', async () => {
+  mock.method(prisma.pedido, 'count', async () => 1);
+  mock.method(prisma.pedido, 'findMany', async () => [{ ...order, status: 'CANCELADO', pagamentos: [{
+    status: 'CANCELADO', criadoEm: order.criadoEm, respostaRaw: { status: 'refunded', payer: { email: 'privado@example.test' },
+      refunds: [{ status: 'approved', amount: 85, date_created: '2026-12-15T10:30:45-03:00' }] },
+  }] }]);
+  const response = await fetch(`${origin}/admin/inscricoes?cpf=12345678900`, { headers: headers() });
+  assert.equal(response.status, 200);
+  const pedido = (await response.json()).pedidos[0];
+  assert.equal(pedido.statusReembolso, 'CONFIRMADO');
+  assert.equal(pedido.reembolsadoEm, '2026-12-15T13:30:45.000Z');
+  assert.equal(pedido.pagamentos, undefined);
+});
+
 test('consulta rejeita CPF incompleto e IDs inválidos antes de acessar dados', async () => {
   mock.method(console, 'error', () => undefined);
   for (const cpf of ['', '123', '123456789001', 'abc12345678900', '123&cpf=456']) {
