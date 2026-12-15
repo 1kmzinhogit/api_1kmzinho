@@ -6,7 +6,7 @@ import {
 } from "../services/adminAuthService.js";
 
 import { autenticarEquipe, obterSessaoPainel } from '../services/teamAccessService.js';
-import { resumoOperador } from '../services/kitOperatorService.js';
+import { obterOperadorKit, resumoOperador } from '../services/kitOperatorService.js';
 import { criarLembrancaOperador, lerLembrancaOperador } from '../services/kitOperatorRemember.js';
 
 export async function loginAdmin(req: Request, res: Response) {
@@ -17,10 +17,12 @@ export async function loginAdmin(req: Request, res: Response) {
     if (!admin && !equipe) return res.status(401).json({ erro: "Senha inválida." });
     const role = admin ? 'admin' : 'kit_delivery';
     const sessao = criarCookieSessaoAdmin(role, equipe?.revision, equipe?.id);
+    const operador = equipe?.operador_cpf ? await obterOperadorKit(sessao.nonce, equipe.id, equipe, sessao.expiraEm) : null;
+    if (equipe?.operador_cpf && !operador) throw new Error('Não foi possível identificar o responsável do perfil.');
     res.setHeader("Set-Cookie", sessao.cookie);
     return res.status(200).json({ authenticated: true, expiresAt: sessao.expiraEm, role, nomeEvento: equipe?.nome_evento,
-      identificacaoObrigatoria: role === 'kit_delivery', operador: null,
-      identificacaoSalva: equipe ? lerLembrancaOperador(req, equipe.id, equipe.revision) : null });
+      identificacaoObrigatoria: role === 'kit_delivery' && !operador, operador: resumoOperador(operador),
+      identificacaoSalva: equipe && !operador ? lerLembrancaOperador(req, equipe.id, equipe.revision) : null });
   } catch (error) {
     console.error("Erro ao autenticar painel administrativo:", error);
     return res.status(500).json({ erro: "Autenticação do painel não configurada." });

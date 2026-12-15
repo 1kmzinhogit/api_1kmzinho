@@ -27,8 +27,16 @@ test('PostgreSQL: migração e ciclo de acessos por evento, somente em tabelas t
     const identitySql = (await readFile('prisma/migrations/20261215000000_identificacao_entrega_kits/migration.sql', 'utf8'))
       .replace(/^BEGIN;\s*/m, '').replace(/^COMMIT;\s*/m, '').replaceAll('CREATE TABLE ', 'CREATE TEMP TABLE ')
     await client.query(identitySql)
-    const migrated = (await client.query('SELECT * FROM acessos_equipe_kits')).rows[0]
+    await client.query("INSERT INTO identificacoes_entrega_kits (sessao_id, acesso_id, nome_completo, cpf, expira_em) VALUES ('00000000-0000-4000-8000-000000000002', '00000000-0000-4000-8000-000000000001', 'Legado Teste', '52998224725', now() - interval '1 day')")
+    await client.query("INSERT INTO acessos_equipe_kits (id, nome, enabled, password_hash) VALUES ('00000000-0000-4000-8000-000000000003', 'Perfil compartilhado', false, $1)", [oldHash])
+    await client.query("INSERT INTO identificacoes_entrega_kits (sessao_id, acesso_id, nome_completo, cpf, expira_em) VALUES ('00000000-0000-4000-8000-000000000004', '00000000-0000-4000-8000-000000000003', 'Pessoa Um', '52998224725', now()), ('00000000-0000-4000-8000-000000000005', '00000000-0000-4000-8000-000000000003', 'Pessoa Dois', '11144477735', now())")
+    const fixedOwnerSql = (await readFile('prisma/migrations/20261215000001_operador_fixo_perfil/migration.sql', 'utf8'))
+      .replace(/^BEGIN;\s*/m, '').replace(/^COMMIT;\s*/m, '')
+    await client.query(fixedOwnerSql)
+    const migrated = (await client.query("SELECT * FROM acessos_equipe_kits WHERE id = '00000000-0000-4000-8000-000000000001'")).rows[0]
     assert.equal(migrated.enabled, false); assert.equal(migrated.nome_evento, null); assert.equal(migrated.password_hash, oldHash)
+    assert.equal(migrated.operador_nome_completo, 'Legado Teste')
+    assert.equal((await client.query("SELECT operador_cpf FROM acessos_equipe_kits WHERE id = '00000000-0000-4000-8000-000000000003'")).rows[0].operador_cpf, null, 'perfil com pessoas diferentes não recebe responsável arbitrário')
     assert.equal((await client.query('SELECT password_hash FROM acesso_equipe_kits')).rows[0].password_hash, null)
     async function query(parts, ...values) {
       const text = parts.reduce((sql, part, i) => sql + (i ? `$${i}` : '') + part, '')
@@ -45,6 +53,18 @@ test('PostgreSQL: migração e ciclo de acessos por evento, somente em tabelas t
     }
     prisma.$queryRaw = async (...args) => (await query(...args)).rows
     prisma.$executeRaw = async (...args) => (await query(...args)).rowCount
+    prisma.$transaction = async callback => {
+      await client.query('SAVEPOINT owner_transaction')
+      try {
+        const result = await callback(prisma)
+        await client.query('RELEASE SAVEPOINT owner_transaction')
+        return result
+      } catch (error) {
+        await client.query('ROLLBACK TO SAVEPOINT owner_transaction')
+        await client.query('RELEASE SAVEPOINT owner_transaction')
+        throw error
+      }
+    }
     prisma.configLote.findMany = async () => ['Evento A', 'Evento B'].map(nomeEvento => ({ nomeEvento, precos: [] }))
     const create = async (nomeEvento, password) => {
       const res = response()
@@ -64,6 +84,9 @@ test('PostgreSQL: migração e ciclo de acessos por evento, somente em tabelas t
     assert.equal(identification.code, 200)
     const operator = (await team.obterSessaoPainel(firstSession)).operador
     assert.equal(operator.nome_completo, 'Operador Teste')
+    const newDeviceSession = req(cookie(await team.autenticarEquipe('temporary-password-a')))
+    assert.equal((await team.obterSessaoPainel(newDeviceSession)).operador.cpf, '52998224725')
+    assert.equal((await client.query('SELECT operador_cpf FROM acessos_equipe_kits WHERE id = $1', [first.id])).rows[0].operador_cpf, '52998224725')
     assert.equal((await team.obterSessaoPainel(secondSession)).operador, null)
 
     await client.query(`CREATE TEMP TABLE pedidos (id text PRIMARY KEY, status text, kit_entregue_em timestamptz,

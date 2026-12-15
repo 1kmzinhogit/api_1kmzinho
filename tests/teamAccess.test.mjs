@@ -24,6 +24,7 @@ const request = (path = '/admin/auth/session', method = 'GET', value = cookie())
 beforeEach(async () => {
   accesses = await Promise.all(ids.map(async (id, i) => ({ id, nome: `Equipe ${i}`, nome_evento: `Evento ${i ? 'B' : 'A'}`, enabled: true, password_hash: await team.hashTeamPassword(`team-password-${i}`), password_lookup: lookup(`team-password-${i}`), revision: 1 })))
   statements = []
+  prisma.$transaction = async callback => callback(prisma)
   identities = new Map(); autoIdentified = true
   prisma.configLote.findMany = async () => ['Evento A', 'Evento B'].map(nomeEvento => ({ nomeEvento, precos: [] }))
   prisma.$queryRaw = async (parts, ...values) => {
@@ -41,16 +42,19 @@ beforeEach(async () => {
     if (sql.startsWith('SELECT')) return sql.includes('WHERE id =') ? accesses.filter(access => access.id === values[0]) : [...accesses]
     if (sql.includes('INSERT INTO')) {
       if (accesses.some(access => access.password_lookup === values[5])) throw { meta: { code: '23505' } }
-      const [id, nome, nome_evento, enabled, password_hash, password_lookup] = values
-      const access = { id, nome, nome_evento, enabled, password_hash, password_lookup, revision: 1 }
+      const [id, nome, nome_evento, enabled, password_hash, password_lookup, operador_nome_completo, operador_cpf] = values
+      const access = { id, nome, nome_evento, enabled, password_hash, password_lookup, operador_nome_completo, operador_cpf, revision: 1 }
       accesses.push(access); return [access]
     }
     if (sql.includes('UPDATE') && sql.includes('password_hash =')) {
-      const [nome, nome_evento, enabled, password_hash, password_lookup, id] = values
+      const [nome, nome_evento, enabled, password_hash, password_lookup, alterarDono, operador_nome_completo, , operador_cpf] = values
+      const id = values.at(-1)
       if (accesses.some(access => access.id !== id && access.password_lookup === password_lookup)) throw { meta: { code: '23505' } }
       const access = accesses.find(access => access.id === id)
       if (!access) return []
-      Object.assign(access, { nome, nome_evento, enabled, password_hash, password_lookup, revision: access.revision + 1 }); return [access]
+      Object.assign(access, { nome, nome_evento, enabled, password_hash, password_lookup, revision: access.revision + 1 });
+      if (alterarDono) Object.assign(access, { operador_nome_completo, operador_cpf })
+      return [access]
     }
     if (sql.includes('UPDATE')) {
       const access = accesses.find(access => access.id === values[1])
@@ -60,7 +64,12 @@ beforeEach(async () => {
     throw new Error(`SQL inesperado: ${sql}`)
   }
   prisma.$executeRaw = async (parts, ...values) => {
-    statements.push({ sql: parts.join('?'), values })
+    const sql = parts.join('?'); statements.push({ sql, values })
+    if (sql.includes('SET operador_nome_completo')) {
+      const access = accesses.find(access => access.id === values[2])
+      if (access) Object.assign(access, { operador_nome_completo: values[0], operador_cpf: values[1] })
+      return access ? 1 : 0
+    }
     accesses = accesses.filter(access => access.id !== values[0]); return 1
   }
   prisma.pedido.findUnique = async ({ where }) => ({ nomeEvento: where.id === ids[0] ? 'Evento A' : 'Evento B' })
@@ -163,7 +172,7 @@ test('consulta sem filtro de evento recebe o escopo da sessão no banco', async 
 test('cria acesso com hash, sem expor credenciais e rejeita senha repetida', async () => {
   const payload = { enabled: true, nome: 'Mesa 2', nomeEvento: 'Evento A', password: 'new-team-password' }
   let res = response(); await team.salvarAcessoEquipe({ params: {}, body: payload }, res)
-  assert.equal(res.code, 201); assert.deepEqual(Object.keys(res.data).sort(), ['enabled', 'id', 'nome', 'nomeEvento'])
+  assert.equal(res.code, 201); assert.deepEqual(Object.keys(res.data).sort(), ['enabled', 'id', 'nome', 'nomeEvento', 'operador'])
   const stored = accesses.find(access => access.id === res.data.id)
   assert.equal(await team.verifyTeamPassword(payload.password, stored.password_hash), true)
   res = response(); await team.salvarAcessoEquipe({ params: {}, body: { ...payload, nomeEvento: 'Evento B' } }, res)
@@ -238,7 +247,7 @@ test('identificação fica na sessão, é imutável e não vaza CPF completo na 
   assert.equal(JSON.stringify(res.data).includes('52998224725'), false)
   const session = await team.obterSessaoPainel(current)
   assert.equal(session.operador.cpf, '52998224725')
-  assert.equal((await team.obterSessaoPainel(request())).operador, null, 'outra sessão da mesma senha deve se identificar')
+  assert.equal((await team.obterSessaoPainel(request())).operador.nome_completo, 'Operador Teste', 'outra sessão da mesma senha carrega o responsável do perfil')
   current.body = { nomeCompleto: 'Outra Pessoa', cpf: '11144477735' }
   res = response(); await identificarOperadorKit(current, res)
   assert.equal(res.code, 409)
@@ -259,23 +268,24 @@ test('nome incompleto e CPF inválido não são persistidos; equipe não consult
   assert.equal(res.code, 403)
 });
 
-test('relogin preenche campos lembrados, mas continua exigindo confirmação da nova sessão', async () => {
+test('relogin em outra máquina, sem cookies, carrega o responsável vinculado e libera os kits', async () => {
   autoIdentified = false
   const { identificarOperadorKit } = await load('src/services/kitOperatorService.ts')
   const firstCookie = cookie()
   const identification = request('/admin/auth/identificacao', 'POST', firstCookie)
   identification.body = { nomeCompleto: 'Operador Teste', cpf: '52998224725' }
   const saved = response(); await identificarOperadorKit(identification, saved)
-  const remembered = saved['Set-Cookie'].split(';')[0]
   const login = response()
-  await authController.loginAdmin({ headers: { cookie: remembered }, body: { password: 'team-password-0' } }, login)
-  assert.deepEqual(login.data.identificacaoSalva, { nomeCompleto: 'Operador Teste', cpf: '52998224725' })
-  assert.equal(login.data.identificacaoObrigatoria, true)
-  assert.equal(login.data.operador, null)
+  await authController.loginAdmin({ headers: {}, body: { password: 'team-password-0' } }, login)
+  assert.equal(login.data.identificacaoSalva, null)
+  assert.equal(login.data.identificacaoObrigatoria, false)
+  assert.equal(login.data.operador.nomeCompleto, 'Operador Teste')
   const newCookie = login['Set-Cookie'].split(';')[0]
   const res = response()
-  await team.exigirSessaoPainel(request(`/admin/pedidos/${ids[0]}/kit`, 'PATCH', newCookie + '; ' + remembered), res, () => assert.fail('Lembrar não autoriza entrega'))
-  assert.equal(res.code, 403)
+  let allowed = false
+  await team.exigirSessaoPainel(request(`/admin/pedidos/${ids[0]}/kit`, 'PATCH', newCookie), res, () => { allowed = true })
+  assert.equal(allowed, true)
+  assert.equal(res.locals.operadorEntrega.cpf, '52998224725')
 });
 
 test('histórico com filtro permanece exclusivo do acesso principal', async () => {
@@ -293,4 +303,33 @@ test('sair preserva os campos da identificação existente para o próximo login
   await authController.loginAdmin({ headers: { cookie: remembered }, body: { password: 'team-password-0' } }, login)
   assert.deepEqual(login.data.identificacaoSalva, { nomeCompleto: 'Operador Teste', cpf: '52998224725' })
   assert.equal(login.data.identificacaoObrigatoria, true)
+});
+
+test('apenas administrador corrige o responsável com nova senha e revoga sessões anteriores', async () => {
+  autoIdentified = false
+  const { identificarOperadorKit } = await load('src/services/kitOperatorService.ts')
+  const oldCookie = cookie()
+  const first = request('/admin/auth/identificacao', 'POST', oldCookie)
+  first.body = { nomeCompleto: 'Pessoa Original', cpf: '52998224725' }
+  let res = response(); await identificarOperadorKit(first, res); assert.equal(res.code, 200)
+  const oldIdentity = [...identities.values()][0]
+  const other = request('/admin/auth/identificacao', 'POST')
+  other.body = { nomeCompleto: 'Outra Pessoa', cpf: '11144477735' }
+  res = response(); await identificarOperadorKit(other, res); assert.equal(res.code, 409)
+  const admin = response()
+  const samePassword = response()
+  await team.salvarAcessoEquipe({ params: { accessId: ids[0] }, body: { nome: 'Pessoa nova', nomeEvento: 'Evento A', enabled: true,
+    password: 'team-password-0', operador: { nomeCompleto: 'Outra Pessoa', cpf: '11144477735' } } }, samePassword)
+  assert.equal(samePassword.code, 400, 'trocar de pessoa deve substituir a senha antiga')
+  await team.salvarAcessoEquipe({ params: { accessId: ids[0] }, body: { nome: 'Pessoa nova', nomeEvento: 'Evento A', enabled: true,
+    password: 'replacement-password', operador: { nomeCompleto: 'Outra Pessoa', cpf: '11144477735' } } }, admin)
+  assert.equal(admin.code, 200); assert.equal(admin.data.operador.cpf, '11144477735')
+  assert.equal(await team.obterSessaoPainel(request('/admin/auth/session', 'GET', oldCookie)), null)
+  const login = response()
+  await authController.loginAdmin({ headers: {}, body: { password: 'replacement-password' } }, login)
+  assert.equal(login.data.operador.nomeCompleto, 'Outra Pessoa'); assert.equal(login.data.identificacaoObrigatoria, false)
+  assert.equal(oldIdentity.nome_completo, 'Pessoa Original', 'identificação histórica não pode ser reescrita')
+  const otherProfile = response()
+  await authController.loginAdmin({ headers: {}, body: { password: 'team-password-1' } }, otherProfile)
+  assert.equal(otherProfile.data.identificacaoObrigatoria, true)
 });

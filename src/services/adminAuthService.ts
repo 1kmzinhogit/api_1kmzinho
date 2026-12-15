@@ -42,6 +42,7 @@ export function criarCookieSessaoAdmin(role: "admin" | "kit_delivery" = "admin",
   return {
     cookie: `${NOME_COOKIE}=${payload}.${assinatura}; Path=/; HttpOnly; ${atributosCookie()}; Max-Age=28800`,
     expiraEm: new Date(sessao.expiraEm),
+    nonce: sessao.nonce,
   };
 }
 
