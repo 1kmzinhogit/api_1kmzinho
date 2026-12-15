@@ -51,3 +51,6 @@ coverage
 
 !/prisma/migrations/20261213000000_acesso_entrega/
 !/prisma/migrations/20261213000000_acesso_entrega/migration.sql
+
+!/prisma/migrations/20261215000000_identificacao_entrega_kits/
+!/prisma/migrations/20261215000000_identificacao_entrega_kits/migration.sql

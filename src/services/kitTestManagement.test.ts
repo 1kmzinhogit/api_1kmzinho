@@ -27,6 +27,7 @@ const client = {
   $executeRaw: async (parts: TemplateStringsArray, ...values: unknown[]) => {
     const sql = parts.join('?');
     if (sql.includes('pg_advisory_xact_lock')) return 1;
+    if (sql.includes('INSERT INTO aprovacoes_entrega_kits')) return 1;
     if (sql.includes('unnest')) {
       for (const id of values[0] as string[]) states.set(id, { id, dados: {}, atualizado_em: new Date(Math.max(Date.now(), (states.get(id)?.atualizado_em.getTime() ?? 0) + 1)) });
       return 96;

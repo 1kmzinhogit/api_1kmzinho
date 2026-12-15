@@ -5,6 +5,7 @@ import { prisma } from '../config/db.js';
 import { autenticarSenhaAdmin, obterSessaoAdmin } from './adminAuthService.js';
 import { EVENTO_TESTE_KITS, participanteTesteKit } from './kitDeliveryTestService.js';
 import { listarEventosDashboard } from './adminDashboardService.js';
+import { obterOperadorKit } from './kitOperatorService.js';
 
 const scrypt = promisify(scryptCallback);
 type Access = { id: string; nome: string; nome_evento: string | null; enabled: boolean; password_hash: string; password_lookup: string | null; revision: number };
@@ -47,13 +48,14 @@ export async function obterSessaoPainel(req: Request) {
   if (session.role === 'admin') return { ...session, nomeEvento: undefined as string | undefined };
   if (!validId(session.accessId)) return null;
   const [access] = await prisma.$queryRaw<Access[]>`SELECT * FROM acessos_equipe_kits WHERE id = ${session.accessId}::uuid`;
-  return access?.enabled && access.nome_evento && session.revision === access.revision
-    ? { ...session, nomeEvento: access.nome_evento } : null;
+  if (!access?.enabled || !access.nome_evento || session.revision !== access.revision) return null;
+  const operador = await obterOperadorKit(session.nonce, access.id);
+  return { ...session, nomeEvento: access.nome_evento, operador };
 }
 
 export function teamRouteAllowed(method: string, path: string) {
   path = path.replace(/\/+$/, '');
-  if (method === 'POST' && path === '/admin/auth/logout') return true;
+  if (method === 'POST' && ['/admin/auth/logout', '/admin/auth/identificacao'].includes(path)) return true;
   if (method === 'POST' && /^\/admin\/pedidos\/[^/]+\/repasse$/.test(path)) return true;
   if (method === 'GET' && ['/admin/auth/session', '/admin/auth/sessao', '/admin/entrega-kits/eventos', '/admin/inscricoes'].includes(path)) return true;
   if (method === 'GET' && /^\/admin\/pedidos\/[^/]+(?:\/comprovante)?$/.test(path)) return true;
@@ -67,6 +69,11 @@ export async function exigirSessaoPainel(req: Request, res: Response, next: Next
     if (session.role === 'kit_delivery') {
       const path = (req.originalUrl.split('?')[0] ?? '').replace(/\/+$/, '');
       if (!teamRouteAllowed(req.method, path)) return res.status(403).json({ erro: 'Acesso permitido somente à entrega de kits.' });
+      const operador = 'operador' in session ? session.operador : null;
+      if (!operador && !['/admin/auth/session', '/admin/auth/sessao', '/admin/auth/logout', '/admin/auth/identificacao'].includes(path)) {
+        return res.status(403).json({ codigo: 'IDENTIFICACAO_OBRIGATORIA', erro: 'Atualize o painel e informe seu nome completo e CPF antes de acessar os kits.' });
+      }
+      res.locals.operadorEntrega = operador;
       res.locals.teamEvent = session.nomeEvento;
       if (path === '/admin/inscricoes') {
         if (req.query.nomeEvento && req.query.nomeEvento !== session.nomeEvento) return res.status(403).json({ erro: 'Este acesso permite somente o evento vinculado.' });

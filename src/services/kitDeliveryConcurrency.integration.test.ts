@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { readFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { PrismaClient, type Prisma } from '@prisma/client';
 
@@ -41,6 +42,10 @@ test('concorrência com PostgreSQL real isolado', { skip: !databaseUrl, timeout:
     await prisma.$executeRaw`CREATE TABLE atendimentos_kits_teste (
       id UUID PRIMARY KEY, dados JSONB NOT NULL DEFAULT '{}'::jsonb, atualizado_em TIMESTAMP(3) NOT NULL
     )`;
+    const auditMigration = readFileSync(fileURLToPath(new URL('../../prisma/migrations/20261215000000_identificacao_entrega_kits/migration.sql', import.meta.url)), 'utf8');
+    for (const statement of auditMigration.replace(/^BEGIN;\s*/m, '').replace(/^COMMIT;\s*/m, '').split(';').filter(value => value.trim())) {
+      await prisma.$executeRawUnsafe(statement);
+    }
 
     const { app } = await import('../app.js');
     const { criarCookieSessaoAdmin } = await import('./adminAuthService.js');

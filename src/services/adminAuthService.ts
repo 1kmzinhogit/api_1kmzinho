@@ -54,7 +54,7 @@ export function sessaoAdminValida(req: Request) {
   return obterSessaoAdmin(req)?.role === "admin";
 }
 
-export function obterSessaoAdmin(req: Request): { expiraEm: Date; role: "admin" | "kit_delivery"; revision?: number; accessId?: string } | null {
+export function obterSessaoAdmin(req: Request): { expiraEm: Date; role: "admin" | "kit_delivery"; revision?: number; accessId?: string; nonce: string } | null {
   if (!autenticacaoAdminHabilitada()) return null;
   try {
     const valor = lerCookie(req.headers.cookie, NOME_COOKIE);
@@ -68,7 +68,7 @@ export function obterSessaoAdmin(req: Request): { expiraEm: Date; role: "admin" 
     const sessao = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as SessaoAdmin;
     if (sessao.role !== undefined && sessao.role !== 'admin' && sessao.role !== 'kit_delivery') return null;
     return typeof sessao.expiraEm === "number" && sessao.expiraEm > Date.now()
-      ? { expiraEm: new Date(sessao.expiraEm), role: sessao.role ?? "admin", revision: sessao.revision, accessId: sessao.accessId }
+      ? { expiraEm: new Date(sessao.expiraEm), role: sessao.role ?? "admin", revision: sessao.revision, accessId: sessao.accessId, nonce: sessao.nonce }
       : null;
   } catch {
     return null;

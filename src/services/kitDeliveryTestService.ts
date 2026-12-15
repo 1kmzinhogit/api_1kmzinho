@@ -6,6 +6,8 @@ import { prisma } from '../config/db.js';
 import { EntregaKitError } from './kitDeliveryRules.js';
 import { origemTesteKits, copiaTesteKitsEm, perfisTesteKits } from './kitDeliveryTestData.js';
 import { birthDateVariants, prepareApproximateName } from './participantSearchRules.js';
+import type { OperadorKit } from './kitOperatorService.js';
+import { registrarAprovacaoKit } from './kitDeliveryAudit.js';
 
 export const EVENTO_TESTE_KITS = 'TESTE INTERNO — Entrega de kits';
 export const CONFIRMACAO_REINICIAR_KITS = 'REINICIAR TESTE DE ENTREGA';
@@ -141,7 +143,7 @@ export async function alterarParticipanteTesteKit(id: string, body: unknown, mod
   });
 }
 
-export async function confirmarEntregaTesteKit(id: string, esperadoAtualizadoEm?: unknown) {
+export async function confirmarEntregaTesteKit(id: string, esperadoAtualizadoEm?: unknown, operador?: OperadorKit | null) {
   return testeTransaction(async tx => {
     const order = (await participantesAtuais(tx)).find(item => item.id === id);
     if (!order) throw new EntregaKitError('Participante de teste não encontrado.', 404);
@@ -150,6 +152,7 @@ export async function confirmarEntregaTesteKit(id: string, esperadoAtualizadoEm?
     if (esperadoAtualizadoEm !== order.atualizadoEm) throw new EntregaKitError('Dados ou titular alterados. Atualize a consulta antes de entregar o kit.', 409);
     const kitEntregueEm = new Date();
     await tx.entregaKitTeste.create({ data: { id, kitEntregueEm } });
+    await registrarAprovacaoKit(tx, id, kitEntregueEm, operador, order);
     return { id, kitEntregueEm };
   });
 }
