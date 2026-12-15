@@ -169,6 +169,25 @@ test('duas baixas simultâneas têm apenas um sucesso na escrita condicional', a
   assert.equal(writes, 1);
 });
 
+test('aprovação grava responsável da sessão na mesma transação; repetição não duplica auditoria', async () => {
+  const { confirmarEntregaKit } = await import('./kitDeliveryService.js');
+  const operador = { sessao_id: '22222222-2222-4222-8222-222222222222', acesso_id: '33333333-3333-4333-8333-333333333333', nome_completo: 'Operador Teste', cpf: '52998224725' };
+  let delivered: Date | null = null;
+  mock.method(prisma.pedido, 'updateMany', async ({ data }: Prisma.PedidoUpdateManyArgs) => {
+    if (delivered) return { count: 0 };
+    delivered = data.kitEntregueEm as Date; return { count: 1 };
+  });
+  mock.method(prisma.pedido, 'findUnique', async () => ({ ...order, kitEntregueEm: delivered }));
+  const writes = mock.method(prisma, '$executeRaw', async () => 1);
+  await confirmarEntregaKit(id, undefined, operador);
+  assert.equal(writes.mock.callCount(), 1);
+  const values = writes.mock.calls[0]!.arguments as unknown[];
+  assert.ok(values.includes(operador.nome_completo)); assert.ok(values.includes(operador.cpf));
+  assert.ok(values.includes(operador.sessao_id)); assert.ok(values.includes(operador.acesso_id));
+  await assert.rejects(confirmarEntregaKit(id, undefined, operador), /KIT JÁ ENTREGUE/);
+  assert.equal(writes.mock.callCount(), 1);
+});
+
 test('admin vê o mesmo PDF da sacola sem exigir e-mail do participante', async () => {
   mock.method(prisma.pedido, 'findUnique', async () => order);
   mock.method(prisma.pedido, 'findFirst', async () => order);

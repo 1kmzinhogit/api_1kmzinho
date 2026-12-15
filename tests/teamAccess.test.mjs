@@ -16,7 +16,7 @@ process.env.ADMIN_SECRET_KEY = 'test-signing-secret'
 process.env.ADMIN_AUTH_ENABLED = 'true'
 const ids = ['11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222']
 const lookup = value => createHmac('sha256', process.env.ADMIN_SECRET_KEY).update('kit-delivery-password\0').update(value).digest('hex')
-let accesses, statements
+let accesses, statements, identities, autoIdentified
 const response = () => ({ code: 200, locals: {}, status(code) { this.code = code; return this }, json(data) { this.data = data; return this }, setHeader(name, value) { this[name] = value } })
 const cookie = (id = ids[0], revision = 1) => auth.criarCookieSessaoAdmin('kit_delivery', revision, id).cookie.split(';')[0]
 const request = (path = '/admin/auth/session', method = 'GET', value = cookie()) => ({ headers: { cookie: value }, method, originalUrl: path, query: {} })
@@ -24,9 +24,19 @@ const request = (path = '/admin/auth/session', method = 'GET', value = cookie())
 beforeEach(async () => {
   accesses = await Promise.all(ids.map(async (id, i) => ({ id, nome: `Equipe ${i}`, nome_evento: `Evento ${i ? 'B' : 'A'}`, enabled: true, password_hash: await team.hashTeamPassword(`team-password-${i}`), password_lookup: lookup(`team-password-${i}`), revision: 1 })))
   statements = []
+  identities = new Map(); autoIdentified = true
   prisma.configLote.findMany = async () => ['Evento A', 'Evento B'].map(nomeEvento => ({ nomeEvento, precos: [] }))
   prisma.$queryRaw = async (parts, ...values) => {
     const sql = parts.join('?'); statements.push({ sql, values })
+    if (sql.includes('identificacoes_entrega_kits')) {
+      if (sql.includes('INSERT')) {
+        const [sessao_id, acesso_id, nome_completo, cpf] = values
+        if (!identities.has(sessao_id)) identities.set(sessao_id, { sessao_id, acesso_id, nome_completo, cpf })
+        return [identities.get(sessao_id)]
+      }
+      return identities.has(values[0]) ? [identities.get(values[0])] : autoIdentified
+        ? [{ sessao_id: values[0], acesso_id: values[1], nome_completo: 'Operador Teste', cpf: '52998224725' }] : []
+    }
     if (sql.includes('WHERE enabled = true')) return accesses.filter(access => access.enabled && access.nome_evento && access.password_lookup === values[0])
     if (sql.startsWith('SELECT')) return sql.includes('WHERE id =') ? accesses.filter(access => access.id === values[0]) : [...accesses]
     if (sql.includes('INSERT INTO')) {
@@ -199,3 +209,52 @@ test('falha de banco bloqueia equipe e não bloqueia sessão administrativa', as
   assert.equal(res.code, 503)
   assert.equal((await team.obterSessaoPainel(request('/admin/auth/session', 'GET', auth.criarCookieSessaoAdmin().cookie.split(';')[0]))).role, 'admin')
 })
+
+test('senha existente abre sessão pendente e bloqueia kits antes da identificação', async () => {
+  autoIdentified = false
+  const login = response()
+  await authController.loginAdmin({ body: { password: 'team-password-0' } }, login)
+  assert.equal(login.data.identificacaoObrigatoria, true)
+  const sessionCookie = login['Set-Cookie'].split(';')[0]
+  const blocked = response()
+  await team.exigirSessaoPainel(request(`/admin/pedidos/${ids[0]}/kit`, 'PATCH', sessionCookie), blocked, () => assert.fail('Entrega sem operador'))
+  assert.equal(blocked.code, 403)
+  assert.equal(blocked.data.codigo, 'IDENTIFICACAO_OBRIGATORIA')
+  const session = response()
+  await authController.sessaoAdmin(request('/admin/auth/session', 'GET', sessionCookie), session)
+  assert.equal(session.data.identificacaoObrigatoria, true)
+});
+
+test('identificação fica na sessão, é imutável e não vaza CPF completo na resposta', async () => {
+  autoIdentified = false
+  const { identificarOperadorKit } = await load('src/services/kitOperatorService.ts')
+  const currentCookie = cookie()
+  const current = request('/admin/auth/identificacao', 'POST', currentCookie)
+  current.body = { nomeCompleto: '  Operador   Teste ', cpf: '529.982.247-25' }
+  let res = response()
+  await identificarOperadorKit(current, res)
+  assert.equal(res.code, 200); assert.equal(res.data.identificacaoObrigatoria, false)
+  assert.equal(res.data.operador.nomeCompleto, 'Operador Teste')
+  assert.equal(JSON.stringify(res.data).includes('52998224725'), false)
+  const session = await team.obterSessaoPainel(current)
+  assert.equal(session.operador.cpf, '52998224725')
+  assert.equal((await team.obterSessaoPainel(request())).operador, null, 'outra sessão da mesma senha deve se identificar')
+  current.body = { nomeCompleto: 'Outra Pessoa', cpf: '11144477735' }
+  res = response(); await identificarOperadorKit(current, res)
+  assert.equal(res.code, 409)
+  assert.equal((await team.obterSessaoPainel(current)).operador.nome_completo, 'Operador Teste')
+});
+
+test('nome incompleto e CPF inválido não são persistidos; equipe não consulta histórico', async () => {
+  autoIdentified = false
+  const { identificarOperadorKit } = await load('src/services/kitOperatorService.ts')
+  for (const body of [{ nomeCompleto: 'Pessoa', cpf: '52998224725' }, { nomeCompleto: 'Pessoa Teste', cpf: '11111111111' }]) {
+    const req = request('/admin/auth/identificacao', 'POST'); req.body = body
+    const res = response(); await identificarOperadorKit(req, res)
+    assert.equal(res.code, 400)
+  }
+  assert.equal(identities.size, 0)
+  const res = response()
+  await team.exigirSessaoPainel(request('/admin/entrega-kits/aprovacoes'), res, () => assert.fail('Histórico privado'))
+  assert.equal(res.code, 403)
+});

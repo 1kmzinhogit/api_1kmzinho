@@ -24,6 +24,9 @@ test('PostgreSQL: migração e ciclo de acessos por evento, somente em tabelas t
     const sql = (await readFile('prisma/migrations/20261214000000_acessos_kits_evento/migration.sql', 'utf8'))
       .replace(/^BEGIN;\s*/m, '').replace(/^COMMIT;\s*/m, '').replace('CREATE TABLE acessos_equipe_kits', 'CREATE TEMP TABLE acessos_equipe_kits')
     await client.query(sql)
+    const identitySql = (await readFile('prisma/migrations/20261215000000_identificacao_entrega_kits/migration.sql', 'utf8'))
+      .replace(/^BEGIN;\s*/m, '').replace(/^COMMIT;\s*/m, '').replaceAll('CREATE TABLE ', 'CREATE TEMP TABLE ')
+    await client.query(identitySql)
     const migrated = (await client.query('SELECT * FROM acessos_equipe_kits')).rows[0]
     assert.equal(migrated.enabled, false); assert.equal(migrated.nome_evento, null); assert.equal(migrated.password_hash, oldHash)
     assert.equal((await client.query('SELECT password_hash FROM acesso_equipe_kits')).rows[0].password_hash, null)
@@ -54,6 +57,47 @@ test('PostgreSQL: migração e ciclo de acessos por evento, somente em tabelas t
     const secondLogin = await team.autenticarEquipe('temporary-password-b')
     const firstSession = req(cookie(firstLogin)), secondSession = req(cookie(secondLogin))
     assert.equal((await team.obterSessaoPainel(firstSession)).nomeEvento, 'Evento A')
+    assert.equal((await team.obterSessaoPainel(firstSession)).operador, null)
+    const { identificarOperadorKit } = await load('src/services/kitOperatorService.ts')
+    const identification = response()
+    await identificarOperadorKit({ ...firstSession, body: { nomeCompleto: 'Operador Teste', cpf: '52998224725' } }, identification)
+    assert.equal(identification.code, 200)
+    const operator = (await team.obterSessaoPainel(firstSession)).operador
+    assert.equal(operator.nome_completo, 'Operador Teste')
+    assert.equal((await team.obterSessaoPainel(secondSession)).operador, null)
+
+    await client.query(`CREATE TEMP TABLE pedidos (id text PRIMARY KEY, status text, kit_entregue_em timestamptz,
+      nome_evento text, nome_pessoa text, codigo_pedido text) ON COMMIT DROP`)
+    const orderId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+    await client.query('INSERT INTO pedidos VALUES ($1, $2, NULL, $3, $4, $5)', [orderId, 'APROVADO', 'Evento A', 'Participante Teste', 'TESTE01'])
+    prisma.pedido.updateMany = async ({ where, data }) => ({ count: (await client.query(
+      'UPDATE pedidos SET kit_entregue_em = $1 WHERE id = $2 AND status = $3 AND kit_entregue_em IS NULL',
+      [data.kitEntregueEm, where.id, where.status])).rowCount })
+    prisma.pedido.findUnique = async ({ where }) => (await client.query('SELECT status, kit_entregue_em AS "kitEntregueEm" FROM pedidos WHERE id = $1', [where.id])).rows[0]
+    prisma.$transaction = async callback => {
+      await client.query('SAVEPOINT delivery_transaction')
+      try {
+        const result = await callback(prisma)
+        await client.query('RELEASE SAVEPOINT delivery_transaction')
+        return result
+      } catch (error) {
+        await client.query('ROLLBACK TO SAVEPOINT delivery_transaction')
+        await client.query('RELEASE SAVEPOINT delivery_transaction')
+        throw error
+      }
+    }
+    const { confirmarEntregaKit } = await load('src/services/kitDeliveryService.ts')
+    await confirmarEntregaKit(orderId, undefined, operator)
+    await assert.rejects(confirmarEntregaKit(orderId, undefined, operator), /KIT JÁ ENTREGUE/)
+    const audits = (await client.query('SELECT * FROM aprovacoes_entrega_kits')).rows
+    assert.equal(audits.length, 1)
+    assert.equal(audits[0].nome_operador, 'Operador Teste')
+    assert.equal(audits[0].cpf_operador, '52998224725')
+    assert.equal(audits[0].acesso_id, first.id)
+    await client.query('UPDATE pedidos SET kit_entregue_em = NULL WHERE id = $1', [orderId])
+    await client.query("ALTER TABLE aprovacoes_entrega_kits ADD CONSTRAINT falha_auditoria CHECK (nome_operador <> 'Falha Teste')")
+    await assert.rejects(confirmarEntregaKit(orderId, undefined, { ...operator, nome_completo: 'Falha Teste' }))
+    assert.equal((await client.query('SELECT kit_entregue_em FROM pedidos WHERE id = $1', [orderId])).rows[0].kit_entregue_em, null)
     const duplicate = response()
     await team.salvarAcessoEquipe({ params: {}, body: { nome: 'Outra mesa', nomeEvento: 'Evento B', password: 'temporary-password-a', enabled: true } }, duplicate)
     assert.equal(duplicate.code, 409)
@@ -72,6 +116,7 @@ test('PostgreSQL: migração e ciclo de acessos por evento, somente em tabelas t
     const removed = response()
     await team.excluirAcessoEquipe({ params: { accessId: first.id }, body: { confirmacao: 'EXCLUIR ACESSO' } }, removed)
     assert.equal(removed.code, 200); assert.equal(await team.autenticarEquipe('temporary-password-reset'), null)
+    assert.equal((await client.query('SELECT count(*)::integer AS total FROM aprovacoes_entrega_kits')).rows[0].total, 1, 'excluir senha preserva histórico')
     assert.equal((await team.autenticarEquipe('temporary-password-b')).id, second.id)
     const listed = response(); await team.consultarAcessoEquipe({}, listed)
     assert.equal(listed.data.acessos.some(access => 'password_hash' in access || 'password_lookup' in access), false)

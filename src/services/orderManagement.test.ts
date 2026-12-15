@@ -179,6 +179,7 @@ test('titular anterior perde acesso ao comprovante após repasse', async () => {
 });
 
 test('novo titular, mesmo sem compras anteriores, consulta a inscrição e baixa o comprovante', async () => {
+  mock.method(prisma, '$queryRaw', async () => []);
   const moved = {
     ...order, cpf: '52998224725', email: 'novo@example.test', nomePessoa: 'Nova Pessoa',
     nomeEvento: 'Corrida local', lote: 'Kit completo', distancia: '5KM', categoria: 'MASCULINO',
@@ -202,6 +203,7 @@ test('novo titular, mesmo sem compras anteriores, consulta a inscrição e baixa
 });
 
 test('entrega com versão anterior ao repasse é bloqueada', async () => {
+  mock.method(prisma, '$transaction', async (callback: any) => callback(prisma));
   const update = mock.method(prisma.pedido, 'updateMany', async () => ({ count: 0 }));
   mock.method(prisma.pedido, 'findUnique', async () => ({ ...order, atualizadoEm: new Date('2026-12-10T11:00:00Z') }));
   const response = await fetch(`${origin}/admin/pedidos/${id}/kit`, { method: 'PATCH', headers: headers(), body: JSON.stringify({ esperadoAtualizadoEm: version }) });
