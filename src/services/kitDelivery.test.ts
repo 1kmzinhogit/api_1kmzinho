@@ -125,6 +125,42 @@ test('baixa registra data/hora sem alterar status financeiro', async () => {
   assert.deepEqual(Object.keys(query.data), ['kitEntregueEm']);
 });
 
+test('terceiro fica no registro da entrega sem alterar titular ou pagamento', async () => {
+  const update = mock.method(prisma.pedido, 'updateMany', async () => ({ count: 1 }));
+  const audit = mock.method(prisma, '$executeRaw', async () => 1);
+  const response = await fetch(`${origin}/admin/pedidos/${id}/kit`, { method: 'PATCH', headers: headers(),
+    body: JSON.stringify({ recebedorTerceiro: { nomeCompleto: ' Maria  da Silva ', cpf: '529.982.247-25' } }) });
+  assert.equal(response.status, 200);
+  assert.deepEqual((await response.json()).recebedorTerceiro, { nomeCompleto: 'Maria da Silva', cpf: '52998224725' });
+  assert.deepEqual(Object.keys(update.mock.calls[0]!.arguments[0]!.data), ['kitEntregueEm']);
+  const args = audit.mock.calls[0]!.arguments as unknown[];
+  assert.ok(args.includes('Maria da Silva'));
+  assert.ok(args.includes('52998224725'));
+});
+
+test('dados inválidos do terceiro impedem qualquer baixa', async () => {
+  const update = mock.method(prisma.pedido, 'updateMany', async () => ({ count: 1 }));
+  for (const recebedorTerceiro of [null, [], {}, { nomeCompleto: 'Maria', cpf: '52998224725' },
+    { nomeCompleto: 'Maria Silva', cpf: '11111111111' }, { nomeCompleto: 'Maria Silva', cpf: '52998224724' }]) {
+    const response = await fetch(`${origin}/admin/pedidos/${id}/kit`, { method: 'PATCH', headers: headers(), body: JSON.stringify({ recebedorTerceiro }) });
+    assert.equal(response.status, 400);
+  }
+  assert.equal(update.mock.callCount(), 0);
+});
+
+test('consulta recupera o terceiro vinculado ao horário desta entrega', async () => {
+  const kitEntregueEm = new Date('2026-12-15T12:00:00.000Z');
+  mock.method(prisma.pedido, 'count', async () => 1);
+  mock.method(prisma.pedido, 'findMany', async () => [{ ...order, kitEntregueEm }]);
+  mock.method(prisma, '$queryRaw', async () => [
+    { pedido_id: id, entregue_em: new Date('2026-12-14T12:00:00.000Z'), nome_terceiro: 'Terceiro Antigo', cpf_terceiro: '11144477735' },
+    { pedido_id: id, entregue_em: kitEntregueEm, nome_terceiro: 'Maria Silva', cpf_terceiro: '52998224725' },
+  ]);
+  const response = await fetch(`${origin}/admin/inscricoes?cpf=12345678900`, { headers: headers() });
+  assert.equal(response.status, 200);
+  assert.deepEqual((await response.json()).pedidos[0].recebedorTerceiro, { nomeCompleto: 'Maria Silva', cpf: '52998224725' });
+});
+
 test('pendente, rejeitado e cancelado não permitem entrega', async () => {
   mock.method(prisma.pedido, 'updateMany', async () => ({ count: 0 }));
   const find = mock.method(prisma.pedido, 'findUnique', async () => ({ ...order, status: 'PENDENTE' }));
@@ -248,6 +284,33 @@ test('consulta de teste usa apenas o armazenamento fictício e exige CPF complet
   assert.equal(body.pedidos[0].kitEntregueEm, null);
   const missing = await fetch(`${origin}/admin/inscricoes?nomeEvento=${encodeURIComponent(EVENTO_TESTE_KITS)}`, { headers: headers() });
   assert.equal(missing.status, 400);
+});
+
+test('entrega fictícia também vincula terceiro e recupera os dados na consulta', async () => {
+  const fake = participantesTesteKits[0]!;
+  let date: Date | null = null;
+  let recipient: Record<string, unknown> | undefined;
+  mock.method(prisma.entregaKitTeste, 'create', async ({ data }: Prisma.EntregaKitTesteCreateArgs) => {
+    date = data.kitEntregueEm as Date;
+    return data;
+  });
+  mock.method(prisma.entregaKitTeste, 'findMany', async () => date ? [{ id: fake.id, kitEntregueEm: date }] : []);
+  mock.method(prisma, '$queryRaw', async (parts: TemplateStringsArray) => parts.join('').includes('nome_terceiro') && recipient ? [recipient] : []);
+  mock.method(prisma, '$executeRaw', async (parts: TemplateStringsArray, ...values: unknown[]) => {
+    if (parts.join('').includes('INSERT INTO aprovacoes_entrega_kits')) {
+      recipient = { pedido_id: fake.id, entregue_em: date, nome_terceiro: values.at(-2), cpf_terceiro: values.at(-1) };
+    }
+    return 1;
+  });
+  const current = await (await fetch(`${origin}/admin/pedidos/${fake.id}`, { headers: headers() })).json();
+  const response = await fetch(`${origin}/admin/pedidos/${fake.id}/kit`, { method: 'PATCH', headers: headers(), body: JSON.stringify({
+    esperadoAtualizadoEm: current.atualizadoEm, recebedorTerceiro: { nomeCompleto: 'Maria Silva', cpf: '52998224725' },
+  }) });
+  assert.equal(response.status, 200);
+  const query = new URLSearchParams({ nomeEvento: EVENTO_TESTE_KITS, cpf: fake.cpf });
+  const result = await (await fetch(`${origin}/admin/inscricoes?${query}`, { headers: headers() })).json();
+  assert.deepEqual(result.pedidos[0].recebedorTerceiro, { nomeCompleto: 'Maria Silva', cpf: '52998224725' });
+  assert.equal(result.pedidos[0].cpf, fake.cpf);
 });
 
 test('25 mesas simultâneas só registram uma entrega fictícia', async () => {

@@ -57,3 +57,6 @@ coverage
 
 !/prisma/migrations/20261215000001_operador_fixo_perfil/
 !/prisma/migrations/20261215000001_operador_fixo_perfil/migration.sql
+
+!/prisma/migrations/20261215000002_recebedor_terceiro/
+!/prisma/migrations/20261215000002_recebedor_terceiro/migration.sql

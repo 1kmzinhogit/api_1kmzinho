@@ -46,6 +46,10 @@ test('concorrência com PostgreSQL real isolado', { skip: !databaseUrl, timeout:
     for (const statement of auditMigration.replace(/^BEGIN;\s*/m, '').replace(/^COMMIT;\s*/m, '').split(';').filter(value => value.trim())) {
       await prisma.$executeRawUnsafe(statement);
     }
+    const recipientMigration = readFileSync(fileURLToPath(new URL('../../prisma/migrations/20261215000002_recebedor_terceiro/migration.sql', import.meta.url)), 'utf8');
+    for (const statement of recipientMigration.replace(/^BEGIN;\s*/m, '').replace(/^COMMIT;\s*/m, '').split(';').filter(value => value.trim())) {
+      await prisma.$executeRawUnsafe(statement);
+    }
 
     const { app } = await import('../app.js');
     const { criarCookieSessaoAdmin } = await import('./adminAuthService.js');
@@ -60,7 +64,7 @@ test('concorrência com PostgreSQL real isolado', { skip: !databaseUrl, timeout:
       if (transport === 'service') {
         try {
           const result = suffix === 'kit'
-            ? await confirmarEntregaKit(id, payload.esperadoAtualizadoEm)
+            ? await confirmarEntregaKit(id, payload.esperadoAtualizadoEm, undefined, payload.recebedorTerceiro)
             : await alterarInscricaoAdmin(id, payload, suffix === 'repasse' ? 'transfer' : 'edit');
           return { status: 200, body: JSON.parse(JSON.stringify(result)) };
         } catch (error) {
