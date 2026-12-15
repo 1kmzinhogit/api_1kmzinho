@@ -3,6 +3,7 @@ import { prisma } from '../config/db.js';
 import { validarCpfRepasse } from './orderManagementRules.js';
 import { EntregaKitError } from './kitDeliveryRules.js';
 import { obterSessaoPainel } from './teamAccessService.js';
+import { criarLembrancaOperador } from './kitOperatorRemember.js';
 
 export type OperadorKit = { sessao_id: string; acesso_id: string; nome_completo: string; cpf: string };
 
@@ -39,6 +40,7 @@ export async function identificarOperadorKit(req: Request, res: Response) {
     if (!operador || operador.nome_completo !== input.nomeCompleto || operador.cpf !== input.cpf) {
       return res.status(409).json({ erro: 'Esta sessão já está identificada. Saia e entre novamente para trocar de operador.' });
     }
+    res.setHeader('Set-Cookie', criarLembrancaOperador(input, session.accessId, session.revision ?? 0));
     return res.json({ authenticated: true, role: session.role, expiresAt: session.expiraEm, nomeEvento: session.nomeEvento,
       identificacaoObrigatoria: false, operador: resumoOperador(operador) });
   } catch (error) {
