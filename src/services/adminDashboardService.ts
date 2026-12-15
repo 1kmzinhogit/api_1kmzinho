@@ -7,6 +7,7 @@ import { obterInfoReembolso } from './paymentRefundInfo.js';
 import { gerarVariacoesCpf } from "./customerAccessRules.js";
 import { birthDateVariants, prepareApproximateName } from "./participantSearchRules.js";
 import { EVENTO_TESTE_KITS, listarParticipantesTesteKits } from './kitDeliveryTestService.js';
+import { recebedoresEntregas } from './kitDeliveryAudit.js';
 
 type FiltrosDashboard = {
   nomeEvento?: string;
@@ -257,9 +258,10 @@ export async function listarPedidosDashboard(query: Record<string, unknown>) {
       },
     }),
   ]);
+  const recebedores = await recebedoresEntregas(prisma, pedidos);
   return {
     pagina, limite, total, totalPaginas: Math.ceil(total / limite),
-    pedidos: pedidos.map(({ pagamentos, ...pedido }) => ({ ...pedido, ...obterDataPagamento(pedido, pagamentos),
+    pedidos: pedidos.map(({ pagamentos, ...pedido }) => ({ ...pedido, recebedorTerceiro: recebedores.get(pedido.id) ?? null, ...obterDataPagamento(pedido, pagamentos),
       ...obterInfoReembolso(pagamentos, pedido.total) })),
   };
 }
