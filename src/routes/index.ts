@@ -40,6 +40,7 @@ import { alterarStatusCupomAdmin, listarCorridasCuponsAdmin, listarCuponsAdmin, 
 import { exigirSessaoPainel, consultarAcessoEquipe, salvarAcessoEquipe, excluirAcessoEquipe } from '../services/teamAccessService.js';
 import { identificarOperadorKit } from '../services/kitOperatorService.js';
 import { listarAprovacoesKits } from '../services/kitDeliveryAudit.js';
+import { resumoEntregasKits } from '../services/kitDeliverySummary.js';
 
 const router = Router();
 
@@ -62,6 +63,7 @@ router.post("/admin/auth/login", loginAdmin);
 router.use("/admin", exigirSessaoPainel);
 router.post('/admin/auth/identificacao', identificarOperadorKit);
 router.get('/admin/entrega-kits/aprovacoes', exigirSessaoAdmin, listarAprovacoesKits);
+router.get('/admin/entrega-kits/resumo', exigirSessaoAdmin, resumoEntregasKits);
 router.get('/admin/acesso-equipe', consultarAcessoEquipe);
 router.post('/admin/acesso-equipe', salvarAcessoEquipe);
 router.put('/admin/acesso-equipe/:accessId', salvarAcessoEquipe);
