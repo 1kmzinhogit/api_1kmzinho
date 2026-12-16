@@ -60,6 +60,7 @@ test('consulta, baixa e comprovante exigem sessão administrativa', async () => 
     ['PATCH', `/admin/pedidos/${id}/kit`],
     ['GET', `/admin/pedidos/${id}/comprovante`],
     ['GET', '/admin/entrega-kits/eventos'],
+    ['GET', '/admin/entrega-kits/resumo'],
     ['POST', '/admin/entrega-kits/teste/reiniciar'],
   ]) {
     const response = await fetch(`${origin}${path}`, { method });
