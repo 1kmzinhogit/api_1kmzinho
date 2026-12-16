@@ -15,7 +15,7 @@ test('dia de Brasília muda às 03h UTC e inclui o último dia inteiro', () => {
 test('rejeita datas impossíveis, períodos invertidos ou excessivos e filtros inválidos', () => {
   for (const query of [{ dataInicio: '2026-02-30' }, { dataInicio: ['2026-12-15'] },
     { dataInicio: '2026-12-16', dataFim: '2026-12-15' }, { dataInicio: '2025-01-01', dataFim: '2026-12-15' },
-    { nomeEvento: [] }, { recebimento: 'qualquer' }]) assert.throws(() => filtrosResumoEntregas(query));
+    { nomeEvento: [] }, { recebimento: 'qualquer' }, { pagina: '0' }, { pagina: '1.5' }, { pagina: [] }, { pagina: '100001' }]) assert.throws(() => filtrosResumoEntregas(query));
 });
 test('evento e recebimento preservam filtros com período inclusivo', () => {
   const result = filtrosResumoEntregas({ dataInicio: '2026-12-01', dataFim: '2026-12-15', nomeEvento: ' Corrida A ', recebimento: 'terceiro' });
