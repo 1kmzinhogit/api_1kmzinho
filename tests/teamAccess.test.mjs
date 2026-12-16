@@ -169,6 +169,26 @@ test('consulta sem filtro de evento recebe o escopo da sessão no banco', async 
   assert.equal(res.code, 200); assert.ok(filters.length >= 2)
   assert.equal(filters.every(filter => filter.nomeEvento === 'Evento A'), true)
 })
+test('admin e equipe veem a mesma inscrição aprovada antes de outra tentativa pendente', async () => {
+  const base = { nomePessoa: 'Participante Teste', nomeEvento: 'Evento A', criadoEm: new Date('2026-12-07T00:00:00Z'), kitEntregueEm: null, total: 85, pagamentos: [] }
+  const approved = { ...base, id: ids[0], status: 'APROVADO' }
+  const pending = { ...base, id: ids[1], status: 'PENDENTE' }
+  prisma.pedido.count = async ({ where }) => where.AND ? 1 : 2
+  prisma.pedido.findMany = async ({ where }) => where.AND[1].status === 'APROVADO' ? [approved] : [pending]
+  const query = { cpf: '52998224725', entregaKit: 'true' }
+  const adminRes = response()
+  await dashboardController.listarPedidosAdmin({ query: { ...query, nomeEvento: 'Evento A' } }, adminRes)
+  const teamRes = response()
+  const teamReq = request('/admin/inscricoes'); teamReq.query = query
+  await team.exigirSessaoPainel(teamReq, teamRes, async () => dashboardController.listarPedidosAdmin(teamReq, teamRes))
+  assert.equal(teamRes.code, 200)
+  assert.equal(teamRes.data.totalAprovadas, 1)
+  assert.deepEqual(teamRes.data.pedidos.map(order => [order.id, order.status]), adminRes.data.pedidos.map(order => [order.id, order.status]))
+  assert.equal(teamRes.data.pedidos[0].status, 'APROVADO')
+  assert.equal(teamRes.data.pedidos[1].status, 'PENDENTE')
+  assert.equal(teamRes['Cache-Control'], 'no-store')
+})
+
 test('cria acesso com hash, sem expor credenciais e rejeita senha repetida', async () => {
   const payload = { enabled: true, nome: 'Mesa 2', nomeEvento: 'Evento A', password: 'new-team-password' }
   let res = response(); await team.salvarAcessoEquipe({ params: {}, body: payload }, res)

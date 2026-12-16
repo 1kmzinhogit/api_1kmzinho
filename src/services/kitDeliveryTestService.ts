@@ -90,7 +90,7 @@ export async function obterParticipanteTesteKit(id: string) {
 
 type FiltrosParticipanteTeste = { cpf?: string; email?: string; dataNascimento?: string; nomeAproximado?: string };
 
-export async function listarParticipantesTesteKits(consulta: string | FiltrosParticipanteTeste, pagina: number, limite: number) {
+export async function listarParticipantesTesteKits(consulta: string | FiltrosParticipanteTeste, pagina: number, limite: number, entregaKit = false) {
   const filtros = typeof consulta === 'string' ? { cpf: consulta } : consulta;
   const cpf = filtros.cpf?.replace(/\D/g, '');
   const email = filtros.email?.trim().toLowerCase();
@@ -104,7 +104,9 @@ export async function listarParticipantesTesteKits(consulta: string | FiltrosPar
       && (!datas || Boolean(identity.dataNascimento && datas.includes(identity.dataNascimento)))
       && (!matchName || matchName(order.nomePessoa));
   });
+  if (entregaKit) matches.sort((a, b) => Number(b.status === 'APROVADO') - Number(a.status === 'APROVADO'));
   return { pagina, limite, total: matches.length, totalPaginas: Math.ceil(matches.length / limite),
+    ...(entregaKit ? { totalAprovadas: matches.filter(order => order.status === 'APROVADO').length } : {}),
     pedidos: matches.slice((pagina - 1) * limite, pagina * limite) };
 }
 
