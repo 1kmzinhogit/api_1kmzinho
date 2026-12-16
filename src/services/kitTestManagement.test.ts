@@ -23,7 +23,7 @@ const client = {
     create: async ({ data }: { data: { id: string; kitEntregueEm: Date } }) => { deliveries.set(data.id, data.kitEntregueEm); return data; },
     deleteMany: async () => { const count = deliveries.size; deliveries.clear(); return { count }; },
   },
-  $queryRaw: async () => [...states.values()],
+  $queryRaw: async (parts: TemplateStringsArray) => parts.join('?').includes('FROM aprovacoes_entrega_kits') ? [] : [...states.values()],
   $executeRaw: async (parts: TemplateStringsArray, ...values: unknown[]) => {
     const sql = parts.join('?');
     if (sql.includes('pg_advisory_xact_lock')) return 1;
@@ -55,7 +55,7 @@ const request = (route: string, method = 'GET', body?: unknown) => fetch(`${orig
 const detail = async (target = id) => (await request(`/admin/pedidos/${target}`)).json();
 const search = async (cpf: string) => (await request(`/admin/inscricoes?${new URLSearchParams({ nomeEvento: EVENTO_TESTE_KITS, cpf })}`)).json();
 const kit = (version: string) => ({ numeroCamisa: 'GG', nomeNaCamisa: 'MARINA', corCamisa: 'Azul', equipe: 'Equipe Teste', esperadoAtualizadoEm: version });
-const transfer = (version: string) => ({ nomePessoa: 'Marina Teste Repasse', cpf: '90000000175', email: 'marina.repasse@example.invalid', dataNascimento: '1994-05-12', contato: '00000000000', codigoComprovante: 'TESTE-SILVETES-6', comprovanteConferido: true, esperadoAtualizadoEm: version });
+const transfer = (version: string) => ({ nomePessoa: 'Marina Teste Repasse', cpf: '90000000175', email: 'marina.repasse@example.invalid', dataNascimento: '1994-05-12', contato: '00000000000', esperadoAtualizadoEm: version });
 function pdfText(buffer: Buffer) {
   return [...buffer.toString('latin1').matchAll(/stream\r?\n([\s\S]*?)\r?\nendstream/g)].map(match => {
     try { return [...inflateSync(Buffer.from(match[1]!, 'latin1')).toString('latin1').matchAll(/<([0-9a-f]+)>/gi)].map(item => Buffer.from(item[1]!, 'hex').toString('latin1')).join(''); } catch { return ''; }
@@ -125,7 +125,7 @@ test('evento interno encontra Ana por nome completo, parcial e com erro de digit
 
 test('editar participante fictício atualiza todos os campos e buscas sem alterar inscrição ou pagamento', async () => {
   const initial = await detail();
-  const payload = { ...kit(initial.atualizadoEm), nomePessoa: 'Marina Corrigida', cpf: '90000000175', email: 'corrigida@example.invalid', dataNascimento: '1992-07-12', contato: '00000000000', codigoComprovante: initial.codigoPedido, comprovanteConferido: true };
+  const payload = { ...kit(initial.atualizadoEm), nomePessoa: 'Marina Corrigida', cpf: '90000000175', email: 'corrigida@example.invalid', dataNascimento: '1992-07-12', contato: '00000000000' };
   assert.equal((await request(`/admin/pedidos/${id}/dados-kit`, 'PATCH', payload)).status, 200);
   const current = await detail();
   for (const key of ['nomePessoa', 'cpf', 'email', 'dataNascimento', 'contato', 'numeroCamisa']) assert.equal(current[key], payload[key as keyof typeof payload]);
@@ -138,10 +138,10 @@ test('editar participante fictício atualiza todos os campos e buscas sem altera
   assert.equal((await request(`/admin/pedidos/${id}/kit`, 'PATCH', { esperadoAtualizadoEm: initial.atualizadoEm })).status, 409);
 });
 
-test('correção fictícia rejeita código incorreto, CPF duplicado ou fora da lista e e-mail externo', async () => {
+test('correção fictícia rejeita CPF duplicado ou fora da lista e e-mail externo', async () => {
   const initial = await detail();
-  const base = { ...kit(initial.atualizadoEm), email: 'corrigida@example.invalid', codigoComprovante: initial.codigoPedido, comprovanteConferido: true };
-  for (const patch of [{ codigoComprovante: 'OUTRO' }, { cpf: '52998224725' }, { email: 'pessoa@example.com' }]) {
+  const base = { ...kit(initial.atualizadoEm), email: 'corrigida@example.invalid' };
+  for (const patch of [{ cpf: '52998224725' }, { email: 'pessoa@example.com' }]) {
     assert.equal((await request(`/admin/pedidos/${id}/dados-kit`, 'PATCH', { ...base, ...patch })).status, 400);
   }
   states.set(participantesTesteKits[0]!.id, { id: participantesTesteKits[0]!.id, dados: { cpf: '90000000175' }, atualizado_em: new Date() });
@@ -215,9 +215,9 @@ test('tela anterior ao repasse não entrega nem sobrescreve o novo titular', asy
   assert.equal((await request(`/admin/pedidos/${id}/repasse`, 'POST', transfer(current.atualizadoEm))).status, 409);
 });
 
-test('código incorreto, CPF fora da lista e e-mail real não alteram teste', async () => {
+test('CPF fora da lista e e-mail real não alteram teste', async () => {
   const initial = await detail();
-  for (const patch of [{ codigoComprovante: 'ERRADO' }, { cpf: '52998224725' }, { email: 'marina@example.com' }, { comprovanteConferido: false }]) {
+  for (const patch of [{ cpf: '52998224725' }, { email: 'marina@example.com' }]) {
     assert.equal((await request(`/admin/pedidos/${id}/repasse`, 'POST', { ...transfer(initial.atualizadoEm), ...patch })).status, 400);
     assert.equal(states.size, 0);
   }

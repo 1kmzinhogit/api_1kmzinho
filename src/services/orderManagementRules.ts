@@ -40,11 +40,8 @@ export function validarAtendimento(body: unknown, mode: 'edit' | 'transfer') {
     }
     if ('dataNascimento' in input) identity.dataNascimento = validarNascimento(input.dataNascimento);
     if ('contato' in input) identity.contato = text(input.contato, 'Telefone', 30, true);
-    const personal = Object.keys(identity).length > 0;
-    if (personal && input.comprovanteConferido !== true) return fail('Confira o comprovante apresentado antes de corrigir os dados pessoais.');
     return {
-      version, codigoComprovante: personal ? text(input.codigoComprovante, 'Código do comprovante', 120, true) : '',
-      comprovanteConferido: personal,
+      version,
       data: {
         numeroCamisa: text(input.numeroCamisa, 'Tamanho da camisa', 20).toUpperCase() || null,
         nomeNaCamisa: text(input.nomeNaCamisa, 'Nome na camisa', 120),
@@ -54,12 +51,11 @@ export function validarAtendimento(body: unknown, mode: 'edit' | 'transfer') {
       },
     };
   }
-  if (input.comprovanteConferido !== true) return fail('Confira o comprovante apresentado.');
   const email = normalizarEmailCliente(text(input.email, 'E-mail', 254, true));
   if (!email) return fail('E-mail inválido.');
   const dataNascimento = validarNascimento(input.dataNascimento);
   return {
-    version, codigoComprovante: text(input.codigoComprovante, 'Código do comprovante', 120, true), comprovanteConferido: true,
+    version,
     data: {
       nomePessoa: text(input.nomePessoa, 'Nome completo', 120, true),
       cpf: validarCpfRepasse(input.cpf), email, dataNascimento,

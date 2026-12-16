@@ -31,8 +31,7 @@ const order = {
 const kit = { numeroCamisa: ' gg ', nomeNaCamisa: 'Maria', corCamisa: 'Azul', equipe: '', esperadoAtualizadoEm: version };
 const transfer = {
   nomePessoa: 'Nova Pessoa', cpf: '529.982.247-25', email: ' NOVO@example.test ',
-  dataNascimento: '1995-02-28', contato: '91999999999', codigoComprovante: 'KIT42',
-  comprovanteConferido: true, esperadoAtualizadoEm: version,
+  dataNascimento: '1995-02-28', contato: '91999999999', esperadoAtualizadoEm: version,
 };
 const server = app.listen(0, '127.0.0.1');
 let origin: string;
@@ -89,8 +88,8 @@ test('CPF verifica dígitos e rejeita dados adulterados', () => {
   assert.equal(validarCpfRepasse(transfer.cpf), '52998224725');
   for (const value of ['11111111111', '52998224724', '123', 'abc52998224725', null]) assert.throws(() => validarCpfRepasse(value));
 });
-test('repasse exige comprovante, nascimento real e e-mail válido', () => {
-  for (const change of [{ comprovanteConferido: false }, { dataNascimento: '2025-02-31' }, { dataNascimento: '2100-01-01' }, { email: 'invalido' }, { nomePessoa: '' }, { esperadoAtualizadoEm: '' }]) {
+test('repasse exige nascimento real e e-mail válido', () => {
+  for (const change of [{ dataNascimento: '2025-02-31' }, { dataNascimento: '2100-01-01' }, { email: 'invalido' }, { nomePessoa: '' }, { esperadoAtualizadoEm: '' }]) {
     assert.throws(() => validarAtendimento({ ...transfer, ...change }, 'transfer'));
   }
 });
@@ -98,9 +97,9 @@ test('campos financeiros, lote e inscrição não são editáveis', () => {
   for (const field of ['total', 'status', 'lote', 'numeroInscricao']) assert.throws(() => validarAtendimento({ ...kit, [field]: 'alterado' }, 'edit'));
 });
 
-test('editar dados pessoais valida CPF, e-mail, nascimento e conferência do comprovante', () => {
+test('editar dados pessoais valida CPF, e-mail e nascimento', () => {
   const personal = { ...kit, ...transfer };
-  for (const change of [{ cpf: '52998224724' }, { email: 'invalido' }, { dataNascimento: '1995-02-31' }, { contato: '' }, { nomePessoa: '' }, { comprovanteConferido: false }, { codigoComprovante: '' }]) {
+  for (const change of [{ cpf: '52998224724' }, { email: 'invalido' }, { dataNascimento: '1995-02-31' }, { contato: '' }, { nomePessoa: '' }]) {
     assert.throws(() => validarAtendimento({ ...personal, ...change }, 'edit'));
   }
 });
@@ -110,16 +109,17 @@ test('edição corrige todos os dados pessoais e do kit, com histórico e novas 
   const response = await request('dados-kit', { ...kit, ...transfer });
   assert.equal(response.status, 200);
   assert.deepEqual(tx.writes[0], { numeroCamisa: 'GG', nomeNaCamisa: 'Maria', corCamisa: 'Azul', equipe: '', nomePessoa: 'Nova Pessoa', cpf: '52998224725', email: 'novo@example.test', dataNascimento: '1995-02-28', contato: '91999999999' });
-  assert.equal(tx.audit[0]!.at(-1), true);
+  assert.equal(tx.audit[0]!.at(-1), false);
   const edited = { ...order, ...tx.writes[0] } as typeof order;
   assert.equal(credenciaisClienteCorrespondem(edited, '52998224725', 'novo@example.test'), true);
   assert.equal(credenciaisClienteCorrespondem(edited, order.cpf, order.email), false);
 });
 
-test('correção pessoal exige código correspondente e respeita reembolso e versão', async () => {
+test('correção pessoal ignora código legado e respeita reembolso e versão', async () => {
   let tx = transaction();
-  assert.equal((await request('dados-kit', { ...kit, ...transfer, codigoComprovante: 'OUTRO' })).status, 400);
-  assert.equal(tx.writes.length, 0);
+  assert.equal((await request('dados-kit', { ...kit, ...transfer, codigoComprovante: 'OUTRO', comprovanteConferido: false })).status, 200);
+  assert.equal(tx.writes.length, 1);
+  assert.equal(tx.audit[0]!.at(-1), false);
   mock.restoreAll();
   tx = transaction({ ...order, solicitacoesReembolso: [{ status: 'PENDENTE' }] });
   assert.equal((await request('dados-kit', { ...kit, ...transfer })).status, 409);
@@ -153,11 +153,12 @@ test('kit entregue, pagamento pendente e versão antiga bloqueiam escrita', asyn
     assert.equal(tx.audit.length, 0);
   }
 });
-test('repasse rejeita comprovante divergente, mesmo CPF e reembolso aberto', async () => {
+test('repasse ignora código legado e rejeita mesmo CPF e reembolso aberto', async () => {
   let tx = transaction();
-  assert.equal((await request('repasse', { ...transfer, codigoComprovante: 'OUTRO' })).status, 400);
+  assert.equal((await request('repasse', { ...transfer, codigoComprovante: 'OUTRO', comprovanteConferido: false })).status, 200);
+  assert.equal(tx.audit[0]!.at(-1), false);
   assert.equal((await request('repasse', { ...transfer, cpf: order.cpf })).status, 400);
-  assert.equal(tx.writes.length, 0);
+  assert.equal(tx.writes.length, 1);
   mock.restoreAll();
   tx = transaction({ ...order, solicitacoesReembolso: [{ status: 'PENDENTE' }] });
   assert.equal((await request('repasse', transfer)).status, 409);

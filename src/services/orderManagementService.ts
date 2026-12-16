@@ -15,7 +15,6 @@ export async function alterarInscricaoAdmin(id: string, body: unknown, mode: 'ed
     if (!order) throw new EntregaKitError('Pedido não encontrado.', 404);
     if (order.status !== 'APROVADO' || order.kitEntregueEm) throw new EntregaKitError('A alteração exige pagamento aprovado e kit ainda não entregue.', 409);
     if (order.atualizadoEm.toISOString() !== change.version) throw new EntregaKitError('Pedido alterado por outro atendimento. Feche e abra novamente para conferir os dados.', 409);
-    if (change.comprovanteConferido && (!order.numeroInscricao || !order.codigoPedido || order.codigoPedido !== change.codigoComprovante)) throw new EntregaKitError('O código não corresponde ao comprovante desta inscrição.', 400);
     if ((mode === 'transfer' || 'cpf' in change.data || 'email' in change.data) && order.solicitacoesReembolso.some(request => request.status === 'PENDENTE' || request.status === 'APROVADO')) throw new EntregaKitError('Alteração de titular bloqueada por solicitação de reembolso.', 409);
     if (mode === 'transfer') {
       if ('cpf' in change.data && order.cpf.replace(/\D/g, '') === change.data.cpf) throw new EntregaKitError('Informe o CPF de outro titular.', 400);
@@ -24,7 +23,7 @@ export async function alterarInscricaoAdmin(id: string, body: unknown, mode: 'ed
     // O histórico e a alteração são gravados na mesma transação. Sem histórico, nada muda.
     await tx.$executeRaw`INSERT INTO atendimentos_pedidos (id, pedido_id, tipo, antes, depois, comprovante_conferido, criado_em)
       VALUES (${randomUUID()}, ${id}, ${mode === 'edit' ? 'EDICAO_KIT' : 'REPASSE'}, ${JSON.stringify(before)}::jsonb,
-      ${JSON.stringify(change.data)}::jsonb, ${change.comprovanteConferido}, NOW())`;
+      ${JSON.stringify(change.data)}::jsonb, ${false}, NOW())`;
     await tx.pedido.update({ where: { id }, data: change.data });
   });
   return {

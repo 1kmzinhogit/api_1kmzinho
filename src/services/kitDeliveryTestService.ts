@@ -126,14 +126,12 @@ export async function alterarParticipanteTesteKit(id: string, body: unknown, mod
     if (!order) throw new EntregaKitError('Participante de teste não encontrado.', 404);
     if (order.status !== 'APROVADO' || order.kitEntregueEm) throw new EntregaKitError('A alteração exige pagamento aprovado e kit ainda não entregue.', 409);
     if (change.version !== order.atualizadoEm) throw new EntregaKitError('Pedido alterado por outro atendimento. Feche e abra novamente para conferir os dados.', 409);
-    if (change.comprovanteConferido && change.codigoComprovante !== order.codigoPedido) throw new EntregaKitError('O código não corresponde ao comprovante desta inscrição.', 400);
     if ('email' in change.data && !change.data.email?.endsWith('@example.invalid')) throw new EntregaKitError('No teste, use e-mail terminado em @example.invalid.', 400);
     if ('cpf' in change.data && change.data.cpf !== order.cpf) {
       if (!change.data.cpf || !cpfsRepasseTeste.includes(change.data.cpf)) throw new EntregaKitError('Use um CPF de novo titular da lista de testes.', 400);
       if (orders.some(item => item.id !== id && item.cpf === change.data.cpf)) throw new EntregaKitError('Escolha outro CPF de teste que ainda não esteja em uso.', 409);
     }
     if (mode === 'transfer') {
-      if (change.codigoComprovante !== order.codigoPedido) throw new EntregaKitError('O código não corresponde ao comprovante desta inscrição.', 400);
       if (!('cpf' in change.data) || !change.data.cpf || !cpfsRepasseTeste.includes(change.data.cpf)) throw new EntregaKitError('Use um CPF de novo titular da lista de testes.', 400);
       if (!('email' in change.data) || !change.data.email?.endsWith('@example.invalid')) throw new EntregaKitError('No teste, use e-mail terminado em @example.invalid.', 400);
       if (change.data.cpf === order.cpf || orders.some(item => item.id !== id && item.cpf === change.data.cpf)) throw new EntregaKitError('Escolha outro CPF de teste que ainda não esteja em uso.', 409);
