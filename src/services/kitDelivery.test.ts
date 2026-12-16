@@ -87,6 +87,41 @@ test('CPF com e sem pontuação usa correspondência exata, evento e todas as da
   }
 });
 
+test('entrega prioriza inscrição aprovada antes da paginação, preservando tentativas pendentes', async () => {
+  const pending = Array.from({ length: 25 }, (_, index) => ({ ...order, id: `pending-${index}`, status: 'PENDENTE' }));
+  const approved = { ...order, id: 'approved-old' };
+  let rows = [...pending, approved];
+  const filtered = (where?: Prisma.PedidoWhereInput) => {
+    const status = Array.isArray(where?.AND) ? where.AND[1]?.status : undefined;
+    return status === 'APROVADO' ? rows.filter(row => row.status === 'APROVADO')
+      : typeof status === 'object' && status && status.not === 'APROVADO' ? rows.filter(row => row.status !== 'APROVADO') : rows;
+  };
+  mock.method(prisma.pedido, 'count', async ({ where }: Prisma.PedidoCountArgs) => filtered(where).length);
+  mock.method(prisma.pedido, 'findMany', async ({ where, skip = 0, take = 20 }: Prisma.PedidoFindManyArgs) => filtered(where).slice(skip, skip + take));
+  const query = '/admin/inscricoes?cpf=12345678900&entregaKit=true';
+  const firstResponse = await fetch(origin + query, { headers: headers() });
+  const first = await firstResponse.json();
+  assert.equal(firstResponse.headers.get('cache-control'), 'no-store');
+  assert.equal(first.totalAprovadas, 1);
+  assert.equal(first.pedidos[0].id, approved.id);
+  assert.equal(first.pedidos.length, 20);
+  assert.equal(first.pedidos[1].status, 'PENDENTE');
+  const second = await (await fetch(origin + query + '&pagina=2', { headers: headers() })).json();
+  assert.equal(second.pedidos.length, 6);
+  assert.equal(new Set([...first.pedidos, ...second.pedidos].map(row => row.id)).size, 26);
+  const normal = await (await fetch(origin + '/admin/inscricoes?cpf=12345678900', { headers: headers() })).json();
+  assert.equal(normal.pedidos[0].status, 'PENDENTE');
+  assert.equal(normal.totalAprovadas, undefined);
+  rows = [...pending.slice(0, 4), ...Array.from({ length: 23 }, (_, index) => ({ ...approved, id: `approved-${index}` }))];
+  const split = await (await fetch(origin + query + '&pagina=2', { headers: headers() })).json();
+  assert.equal(split.totalAprovadas, 23);
+  assert.deepEqual(split.pedidos.map((row: { status: string }) => row.status), ['APROVADO', 'APROVADO', 'APROVADO', 'PENDENTE', 'PENDENTE', 'PENDENTE', 'PENDENTE']);
+  rows = pending;
+  const onlyPending = await (await fetch(origin + query, { headers: headers() })).json();
+  assert.equal(onlyPending.totalAprovadas, 0);
+  assert.ok(onlyPending.pedidos.every((row: { status: string }) => row.status === 'PENDENTE'));
+});
+
 test('consulta de kits mostra data do reembolso confirmado sem expor dados brutos', async () => {
   mock.method(prisma.pedido, 'count', async () => 1);
   mock.method(prisma.pedido, 'findMany', async () => [{ ...order, status: 'CANCELADO', pagamentos: [{

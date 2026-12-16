@@ -182,6 +182,8 @@ export async function obterResumoDashboard(filtros: FiltrosDashboard) {
 }
 
 export async function listarPedidosDashboard(query: Record<string, unknown>) {
+  if (query.entregaKit !== undefined && !['true', 'false'].includes(query.entregaKit as string)) throw new Error('Filtro de entrega inválido.');
+  const entregaKit = query.entregaKit === 'true';
   const filtros = validarFiltrosDashboard(query);
   const statusTexto = textoOpcional(query.status, "status");
   const status = statusTexto?.toUpperCase() as StatusPedido | undefined;
@@ -210,7 +212,7 @@ export async function listarPedidosDashboard(query: Record<string, unknown>) {
   const limite = numeroPagina(query.limite, "limite", 20, 100);
   if (filtros.nomeEvento === EVENTO_TESTE_KITS) {
     if (!cpf && !email && !nascimento && !nome) throw new Error('Consulta inválida. Informe CPF, data de nascimento, e-mail ou nome para consultar o evento de teste.');
-    return listarParticipantesTesteKits({ cpf, email, dataNascimento: nascimento, nomeAproximado: nome }, pagina, limite);
+    return listarParticipantesTesteKits({ cpf, email, dataNascimento: nascimento, nomeAproximado: nome }, pagina, limite, entregaKit);
   }
   const where: Prisma.PedidoWhereInput = {
     ...montarWhere(filtros),
@@ -239,14 +241,7 @@ export async function listarPedidosDashboard(query: Record<string, unknown>) {
     where.id = { in: candidates.filter(item => matchName(item.nomePessoa)).map(item => item.id) };
   }
   const consultaParticipante = Boolean(cpf || email || nascimento || nome);
-  const [total, pedidos] = await Promise.all([
-    prisma.pedido.count({ where }),
-    prisma.pedido.findMany({
-      where,
-      orderBy: { criadoEm: "desc" },
-      skip: (pagina - 1) * limite,
-      take: limite,
-      select: {
+  const select = {
         aprovadoEm: true, pagamentoVerificadoEm: true, pagamentoSincronizadoEm: true, resultadoVerificacaoPagamento: true,
         pagamentos: { orderBy: { criadoEm: 'asc' }, select: { status: true, criadoEm: true, respostaRaw: true } },
         id: true, codigoPedido: true, numeroInscricao: true, status: true, nomePessoa: true,
@@ -255,12 +250,23 @@ export async function listarPedidosDashboard(query: Record<string, unknown>) {
         valorIngresso: true, total: true, criadoEm: true, atualizadoEm: true, comprovanteEnviadoEm: true,
         codigoCupom: true, descontoCupom: true, cpf: consultaParticipante, dataNascimento: consultaParticipante, nomeNaCamisa: true, kitEntregueEm: true,
         itens: { select: { id: true, titulo: true, quantidade: true } },
-      },
-    }),
+  } satisfies Prisma.PedidoSelect;
+  const find = (filter: Prisma.PedidoWhereInput, skip: number, take: number) => prisma.pedido.findMany({
+    where: filter, orderBy: [{ criadoEm: 'desc' }, { id: 'desc' }], skip, take, select,
+  });
+  const [total, totalAprovadas] = await Promise.all([
+    prisma.pedido.count({ where }),
+    entregaKit ? prisma.pedido.count({ where: { AND: [where, { status: 'APROVADO' }] } }) : Promise.resolve(undefined),
   ]);
+  const offset = (pagina - 1) * limite;
+  const aprovadasNaPagina = Math.max(0, Math.min(limite, (totalAprovadas ?? 0) - offset));
+  const pedidos = entregaKit ? (await Promise.all([
+    aprovadasNaPagina ? find({ AND: [where, { status: 'APROVADO' }] }, offset, aprovadasNaPagina) : Promise.resolve([]),
+    limite > aprovadasNaPagina ? find({ AND: [where, { status: { not: 'APROVADO' } }] }, Math.max(0, offset - (totalAprovadas ?? 0)), limite - aprovadasNaPagina) : Promise.resolve([]),
+  ])).flat() : await find(where, offset, limite);
   const recebedores = await recebedoresEntregas(prisma, pedidos);
   return {
-    pagina, limite, total, totalPaginas: Math.ceil(total / limite),
+    pagina, limite, total, totalPaginas: Math.ceil(total / limite), ...(entregaKit ? { totalAprovadas } : {}),
     pedidos: pedidos.map(({ pagamentos, ...pedido }) => ({ ...pedido, recebedorTerceiro: recebedores.get(pedido.id) ?? null, ...obterDataPagamento(pedido, pagamentos),
       ...obterInfoReembolso(pagamentos, pedido.total) })),
   };
