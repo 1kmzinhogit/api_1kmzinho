@@ -5,6 +5,7 @@ import { listarStatusLotes } from "./paymentService.js";
 import { obterDataPagamento } from "./paymentSyncRules.js";
 import { gerarVariacoesCpf } from "./customerAccessRules.js";
 import { birthDateVariants, prepareApproximateName } from "./participantSearchRules.js";
+import { paginarNomesAproximados } from './participantSearchService.js';
 import { EVENTO_TESTE_KITS, listarParticipantesTesteKits } from './kitDeliveryTestService.js';
 
 type FiltrosDashboard = {
@@ -230,19 +231,16 @@ export async function listarPedidosDashboard(query: Record<string, unknown>) {
     ];
   }
 
-  // A correspondência aproximada ocorre antes da contagem e da paginação.
-  // Apenas IDs e nomes são lidos nesta etapa; os detalhes continuam paginados.
-  if (matchName) {
-    const candidates = await prisma.pedido.findMany({ where, select: { id: true, nomePessoa: true } });
-    where.id = { in: candidates.filter(item => matchName(item.nomePessoa)).map(item => item.id) };
-  }
+  const paginaNomes = matchName
+    ? await paginarNomesAproximados(where, matchName, pagina, limite, false)
+    : undefined;
   const consultaParticipante = Boolean(cpf || email || nascimento || nome);
   const [total, pedidos] = await Promise.all([
-    prisma.pedido.count({ where }),
-    prisma.pedido.findMany({
-      where,
-      orderBy: { criadoEm: "desc" },
-      skip: (pagina - 1) * limite,
+    paginaNomes ? Promise.resolve(paginaNomes.total) : prisma.pedido.count({ where }),
+    paginaNomes && !paginaNomes.ids.length ? Promise.resolve([]) : prisma.pedido.findMany({
+      where: paginaNomes ? { AND: [where, { id: { in: paginaNomes.ids } }] } : where,
+      orderBy: [{ criadoEm: 'desc' }, { id: 'desc' }],
+      skip: paginaNomes ? 0 : (pagina - 1) * limite,
       take: limite,
       select: {
         aprovadoEm: true, pagamentoVerificadoEm: true, pagamentoSincronizadoEm: true, resultadoVerificacaoPagamento: true,

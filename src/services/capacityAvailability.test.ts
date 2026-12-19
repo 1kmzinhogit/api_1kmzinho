@@ -80,7 +80,9 @@ async function checkout(sold: number, shared = false) {
       create: async ({ data }: any) => ({ ...data, status: 'PENDENTE', itens: [] }),
     },
     $executeRaw: async () => 1,
-    $queryRaw: async () => [{ id: lot.id, lote: lot.lote, capacidadeAtual: 267 }],
+    $queryRaw: async (sql: TemplateStringsArray) => sql.join('').includes('contadores_codigo_pedido')
+      ? [{ sequencial: 1n }]
+      : [{ id: lot.id, lote: lot.lote, capacidadeAtual: 267 }],
   };
   mock.method(prisma, '$transaction', async (fn: any) => fn(tx));
   mock.method(prisma.pedido, 'update', async () => ({}));
@@ -99,6 +101,7 @@ test('checkout individual aceita compra com 67 aprovados e mais de 100 pendentes
   const result = await checkout(67);
   assert.equal(result.remainingSlots, 33);
   assert.equal(result.idPreferencia, 'fake-preference');
+  assert.equal(result.codigoPedido, '0101');
 });
 
 test('checkout individual bloqueia quando os 100 pagamentos já foram aprovados', async () => {

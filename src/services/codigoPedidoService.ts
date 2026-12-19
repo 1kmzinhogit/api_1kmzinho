@@ -10,37 +10,25 @@ export async function gerarCodigoPedido(
   nomeEvento: string,
   lote: string
 ) {
-  const numeroLote = extrairNumeroLote(lote);
-
-  const pedidosNoLote = await prisma.pedido.findMany({
-    where: {
-      nomeEvento,
-      lote,
-    },
-    select: { codigoPedido: true },
-  });
-
-  const prefixo = numeroLote.toString().padStart(2, "0");
-  const sequenciaisUsados = new Set(
-    pedidosNoLote.flatMap(({ codigoPedido }) => {
-      if (!codigoPedido?.startsWith(prefixo)) return [];
-      const sequencial = Number(codigoPedido.slice(prefixo.length));
-      return Number.isSafeInteger(sequencial) && sequencial > 0 ? [sequencial] : [];
-    })
-  );
-
-  let sequencial = 1;
-  while (sequenciaisUsados.has(sequencial)) sequencial++;
-
-  return `${prefixo}${sequencial.toString().padStart(2, "0")}`;
+  // A migração inicializa o contador pelo maior código existente. O incremento
+  // participa da transação do pedido e o PostgreSQL serializa somente este lote.
+  const [contador] = await prisma.$queryRaw<Array<{ sequencial: bigint }>>`
+    INSERT INTO contadores_codigo_pedido (nome_evento, lote, sequencial)
+    VALUES (${nomeEvento}, ${lote}, 1)
+    ON CONFLICT (nome_evento, lote) DO UPDATE
+      SET sequencial = contadores_codigo_pedido.sequencial + 1
+    RETURNING sequencial`;
+  if (!contador) throw new Error("Não foi possível gerar o código do pedido.");
+  const prefixo = extrairNumeroLote(lote).toString().padStart(2, "0");
+  return `${prefixo}${contador.sequencial.toString().padStart(2, "0")}`;
 }
 
 function extrairNumeroLote(lote: string) {
   const encontrado = lote.match(/\d+/);
 
   if (!encontrado) {
-    return 1;
+    return 1n;
   }
 
-  return Number(encontrado[0]);
+  return BigInt(encontrado[0]);
 }

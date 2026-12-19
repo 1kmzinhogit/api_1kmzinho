@@ -42,3 +42,6 @@ coverage
 /prisma/seed.py
 
 *.txt
+
+!/prisma/migrations/20261219000000_contadores_codigo_pedido/
+!/prisma/migrations/20261219000000_contadores_codigo_pedido/migration.sql

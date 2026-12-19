@@ -280,21 +280,25 @@ test('e-mail e nascimento filtram no banco e retornam dados para conferir o part
 });
 
 test('nome aproximado encontra inscrições antes da paginação e respeita o evento', async () => {
-  const count = mock.method(prisma.pedido, 'count', async () => 1);
-  const find = mock.method(prisma.pedido, 'findMany', async (args: Prisma.PedidoFindManyArgs | undefined) => args?.select?.nomePessoa && !args?.select?.status
-    ? [{ id, nomePessoa: 'João da Silva' }, { id: 'outro', nomePessoa: 'Maria Souza' }]
+  const count = mock.method(prisma.pedido, 'count', unexpected);
+  const find = mock.method(prisma.pedido, 'findMany', async (args: Prisma.PedidoFindManyArgs | undefined) => !args?.select?.email
+    ? [{ id: 'primeiro', nomePessoa: 'João Silva', status: 'PENDENTE' }, { id, nomePessoa: 'João da Silva', status: 'APROVADO' }, { id: 'outro', nomePessoa: 'Maria Souza', status: 'APROVADO' }]
     : [order]);
   const response = await fetch(`${origin}/admin/inscricoes?nomeAproximado=joao%20sliva&nomeEvento=Corrida%20Local&pagina=2&limite=1`, { headers: headers() });
   assert.equal(response.status, 200);
   const candidates = find.mock.calls[0]!.arguments[0]!;
-  assert.deepEqual(candidates.select, { id: true, nomePessoa: true });
+  assert.deepEqual(candidates.select, { id: true, nomePessoa: true, status: true });
   assert.equal(candidates.where?.nomeEvento, 'Corrida Local');
-  assert.equal(candidates.take, undefined);
+  assert.equal(candidates.take, 500);
   const page = find.mock.calls[1]!.arguments[0]!;
-  assert.deepEqual(page.where?.id, { in: [id] });
-  assert.equal(page.skip, 1);
+  assert.deepEqual(page.where, { AND: [{ nomeEvento: 'Corrida Local' }, { id: { in: [id] } }] });
+  assert.equal(page.skip, 0);
   assert.equal(page.take, 1);
-  assert.deepEqual(count.mock.calls[0]!.arguments[0]?.where?.id, { in: [id] });
+  assert.equal(count.mock.callCount(), 0);
+  const body = await response.json();
+  assert.equal(body.total, 2);
+  assert.equal(body.totalPaginas, 2);
+  assert.deepEqual(body.pedidos.map((pedido: { id: string }) => pedido.id), [id]);
 });
 
 test('novos filtros inválidos são rejeitados antes de consultar o banco', async () => {
