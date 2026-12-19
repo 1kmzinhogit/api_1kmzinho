@@ -150,6 +150,7 @@ export async function baixarComprovantePedido(req: Request, res: Response) {
       email,
     });
 
+    res.setHeader("Cache-Control", "no-store");
     res.setHeader("Content-Type", "application/pdf");
     res.setHeader(
       "Content-Disposition",
@@ -228,6 +229,7 @@ export async function solicitarReembolso(req: Request, res: Response) {
         error.message.includes("e-mail válido") ||
         error.message.includes("Compra não foi efetuada") ||
         error.message.includes("Pedido ainda") ||
+        error.message.startsWith("Reembolso indisponível:") ||
         error.message.includes("Prazo de")
       ) {
         return res.status(400).json({ erro: error.message });
@@ -341,6 +343,7 @@ export async function reembolso(req: Request, res: Response) {
       if (
         error.message.includes("Apenas pedidos aprovados") ||
         error.message.includes("Valor de reembolso") ||
+        error.message.startsWith("Reembolso indisponível:") ||
         error.message.includes("Prazo de")
       ) {
         return res.status(400).json({ erro: error.message });

@@ -37,8 +37,9 @@ export async function resumoAdmin(req: Request, res: Response) {
 }
 
 export async function listarPedidosAdmin(req: Request, res: Response) {
+  res.setHeader('Cache-Control', 'no-store');
   try {
-    return res.status(200).json(await dashboard.listarPedidosDashboard(req.query));
+    return res.status(200).json(await dashboard.listarPedidosDashboard(res.locals.teamEvent ? { ...req.query, nomeEvento: res.locals.teamEvent } : req.query));
   } catch (error) {
     return erroDashboard(res, error);
   }

@@ -13,7 +13,7 @@ global.prismaGlobal = {
   pedido: { findUnique: unexpected, findFirst: unexpected, findMany: unexpected, update: unexpected, updateMany: unexpected },
   pagamento: { findFirst: unexpected },
   configLote: { findFirst: unexpected },
-  $transaction: unexpected,
+  $transaction: unexpected, $queryRaw: unexpected,
 } as unknown as import('@prisma/client').PrismaClient;
 const { prisma } = await import('../config/db.js');
 const { app } = await import('../app.js');
@@ -31,8 +31,7 @@ const order = {
 const kit = { numeroCamisa: ' gg ', nomeNaCamisa: 'Maria', corCamisa: 'Azul', equipe: '', esperadoAtualizadoEm: version };
 const transfer = {
   nomePessoa: 'Nova Pessoa', cpf: '529.982.247-25', email: ' NOVO@example.test ',
-  dataNascimento: '1995-02-28', contato: '91999999999', codigoComprovante: 'KIT42',
-  comprovanteConferido: true, esperadoAtualizadoEm: version,
+  dataNascimento: '1995-02-28', contato: '91999999999', esperadoAtualizadoEm: version,
 };
 const server = app.listen(0, '127.0.0.1');
 let origin: string;
@@ -63,17 +62,72 @@ test('edição e repasse exigem sessão administrativa', async () => {
     assert.equal(response.status, 401);
   }
 });
+
+test('senha de equipe abre edição e salva dados ou repasse somente no evento vinculado', async () => {
+  const accessId = '22222222-2222-4222-8222-222222222222';
+  const teamHeaders = { Cookie: criarCookieSessaoAdmin('kit_delivery', 1, accessId).cookie.split(';')[0]!, 'Content-Type': 'application/json' };
+  mock.method(prisma, '$queryRaw', async () => [{ id: accessId, enabled: true, nome_evento: 'Corrida Local', revision: 1 }]);
+  mock.method(prisma.pedido, 'findUnique', async () => ({ ...order, nomeEvento: 'Corrida Local' }));
+  const tx = transaction();
+  const detail = await fetch(`${origin}/admin/pedidos/${id}`, { headers: teamHeaders });
+  assert.equal(detail.status, 200);
+  assert.equal((await detail.json()).email, order.email);
+  assert.equal((await fetch(`${origin}/admin/pedidos/${id}/dados-kit`, { method: 'PATCH', headers: teamHeaders, body: JSON.stringify({ ...kit, ...transfer }) })).status, 200);
+  assert.equal((await fetch(`${origin}/admin/pedidos/${id}/repasse`, { method: 'POST', headers: teamHeaders, body: JSON.stringify(transfer) })).status, 200);
+  assert.equal(tx.writes.length, 2);
+  mock.restoreAll();
+  mock.method(prisma, '$queryRaw', async () => [{ id: accessId, enabled: true, nome_evento: 'Outro evento', revision: 1 }]);
+  mock.method(prisma.pedido, 'findUnique', async () => ({ ...order, nomeEvento: 'Corrida Local' }));
+  const denied = transaction();
+  for (const [suffix, method, payload] of [['dados-kit', 'PATCH', { ...kit, ...transfer }], ['repasse', 'POST', transfer]] as const) {
+    assert.equal((await fetch(`${origin}/admin/pedidos/${id}/${suffix}`, { method, headers: teamHeaders, body: JSON.stringify(payload) })).status, 403);
+  }
+  assert.equal(denied.writes.length, 0);
+});
 test('CPF verifica dígitos e rejeita dados adulterados', () => {
   assert.equal(validarCpfRepasse(transfer.cpf), '52998224725');
   for (const value of ['11111111111', '52998224724', '123', 'abc52998224725', null]) assert.throws(() => validarCpfRepasse(value));
 });
-test('repasse exige comprovante, nascimento real e e-mail válido', () => {
-  for (const change of [{ comprovanteConferido: false }, { dataNascimento: '2025-02-31' }, { dataNascimento: '2100-01-01' }, { email: 'invalido' }, { nomePessoa: '' }, { esperadoAtualizadoEm: '' }]) {
+test('repasse exige nascimento real e e-mail válido', () => {
+  for (const change of [{ dataNascimento: '2025-02-31' }, { dataNascimento: '2100-01-01' }, { email: 'invalido' }, { nomePessoa: '' }, { esperadoAtualizadoEm: '' }]) {
     assert.throws(() => validarAtendimento({ ...transfer, ...change }, 'transfer'));
   }
 });
 test('campos financeiros, lote e inscrição não são editáveis', () => {
-  for (const field of ['total', 'status', 'lote', 'numeroInscricao', 'cpf']) assert.throws(() => validarAtendimento({ ...kit, [field]: 'alterado' }, 'edit'));
+  for (const field of ['total', 'status', 'lote', 'numeroInscricao']) assert.throws(() => validarAtendimento({ ...kit, [field]: 'alterado' }, 'edit'));
+});
+
+test('editar dados pessoais valida CPF, e-mail e nascimento', () => {
+  const personal = { ...kit, ...transfer };
+  for (const change of [{ cpf: '52998224724' }, { email: 'invalido' }, { dataNascimento: '1995-02-31' }, { contato: '' }, { nomePessoa: '' }]) {
+    assert.throws(() => validarAtendimento({ ...personal, ...change }, 'edit'));
+  }
+});
+
+test('edição corrige todos os dados pessoais e do kit, com histórico e novas credenciais', async () => {
+  const tx = transaction();
+  const response = await request('dados-kit', { ...kit, ...transfer });
+  assert.equal(response.status, 200);
+  assert.deepEqual(tx.writes[0], { numeroCamisa: 'GG', nomeNaCamisa: 'Maria', corCamisa: 'Azul', equipe: '', nomePessoa: 'Nova Pessoa', cpf: '52998224725', email: 'novo@example.test', dataNascimento: '1995-02-28', contato: '91999999999' });
+  assert.equal(tx.audit[0]!.at(-1), false);
+  const edited = { ...order, ...tx.writes[0] } as typeof order;
+  assert.equal(credenciaisClienteCorrespondem(edited, '52998224725', 'novo@example.test'), true);
+  assert.equal(credenciaisClienteCorrespondem(edited, order.cpf, order.email), false);
+});
+
+test('correção pessoal ignora código legado e respeita reembolso e versão', async () => {
+  let tx = transaction();
+  assert.equal((await request('dados-kit', { ...kit, ...transfer, codigoComprovante: 'OUTRO', comprovanteConferido: false })).status, 200);
+  assert.equal(tx.writes.length, 1);
+  assert.equal(tx.audit[0]!.at(-1), false);
+  mock.restoreAll();
+  tx = transaction({ ...order, solicitacoesReembolso: [{ status: 'PENDENTE' }] });
+  assert.equal((await request('dados-kit', { ...kit, ...transfer })).status, 409);
+  assert.equal(tx.writes.length, 0);
+  mock.restoreAll();
+  tx = transaction({ ...order, atualizadoEm: new Date('2026-12-10T11:00:00Z') });
+  assert.equal((await request('dados-kit', { ...kit, ...transfer })).status, 409);
+  assert.equal(tx.writes.length, 0);
 });
 test('edição grava somente os dados do kit e registra histórico', async () => {
   const tx = transaction();
@@ -99,11 +153,12 @@ test('kit entregue, pagamento pendente e versão antiga bloqueiam escrita', asyn
     assert.equal(tx.audit.length, 0);
   }
 });
-test('repasse rejeita comprovante divergente, mesmo CPF e reembolso aberto', async () => {
+test('repasse ignora código legado e rejeita mesmo CPF e reembolso aberto', async () => {
   let tx = transaction();
-  assert.equal((await request('repasse', { ...transfer, codigoComprovante: 'OUTRO' })).status, 400);
+  assert.equal((await request('repasse', { ...transfer, codigoComprovante: 'OUTRO', comprovanteConferido: false })).status, 200);
+  assert.equal(tx.audit[0]!.at(-1), false);
   assert.equal((await request('repasse', { ...transfer, cpf: order.cpf })).status, 400);
-  assert.equal(tx.writes.length, 0);
+  assert.equal(tx.writes.length, 1);
   mock.restoreAll();
   tx = transaction({ ...order, solicitacoesReembolso: [{ status: 'PENDENTE' }] });
   assert.equal((await request('repasse', transfer)).status, 409);
@@ -125,6 +180,7 @@ test('titular anterior perde acesso ao comprovante após repasse', async () => {
 });
 
 test('novo titular, mesmo sem compras anteriores, consulta a inscrição e baixa o comprovante', async () => {
+  mock.method(prisma, '$queryRaw', async () => []);
   const moved = {
     ...order, cpf: '52998224725', email: 'novo@example.test', nomePessoa: 'Nova Pessoa',
     nomeEvento: 'Corrida local', lote: 'Kit completo', distancia: '5KM', categoria: 'MASCULINO',
@@ -148,6 +204,7 @@ test('novo titular, mesmo sem compras anteriores, consulta a inscrição e baixa
 });
 
 test('entrega com versão anterior ao repasse é bloqueada', async () => {
+  mock.method(prisma, '$transaction', async (callback: any) => callback(prisma));
   const update = mock.method(prisma.pedido, 'updateMany', async () => ({ count: 0 }));
   mock.method(prisma.pedido, 'findUnique', async () => ({ ...order, atualizadoEm: new Date('2026-12-10T11:00:00Z') }));
   const response = await fetch(`${origin}/admin/pedidos/${id}/kit`, { method: 'PATCH', headers: headers(), body: JSON.stringify({ esperadoAtualizadoEm: version }) });

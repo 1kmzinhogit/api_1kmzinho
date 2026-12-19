@@ -15,6 +15,8 @@ export function calcularInfoReembolso(params: {
   status: string;
   criadoEm: Date;
   nomeEvento: string;
+  kitEntregueEm?: Date | null;
+  inicioEvento?: Date | null;
   agora?: Date;
 }): RefundInfo {
   const dataCompra = params.criadoEm;
@@ -22,18 +24,28 @@ export function calcularInfoReembolso(params: {
   const prazoReembolsoDias = eventoComDataAlterada
     ? PRAZO_REEMBOLSO_EVENTO_ALTERADO_DIAS
     : PRAZO_REEMBOLSO_PADRAO_DIAS;
-  const dataLimiteReembolso = adicionarDias(dataCompra, prazoReembolsoDias);
+  const limitePrazo = adicionarDias(dataCompra, prazoReembolsoDias);
+  // A KM Solidário encerra reembolsos no início do dia 17, em Brasília.
+  const inicioEvento = normalizarTexto(params.nomeEvento) === "km solidario"
+    ? new Date("2026-12-17T00:00:00-03:00")
+    : params.inicioEvento;
+  const dataLimiteReembolso = inicioEvento && inicioEvento < limitePrazo ? inicioEvento : limitePrazo;
   const agora = params.agora ?? new Date();
   const pedidoAprovado = params.status === "APROVADO";
-  const dentroDoPrazo = agora.getTime() <= dataLimiteReembolso.getTime();
+  const dentroDoPrazo = agora.getTime() <= limitePrazo.getTime();
+  const motivoBloqueio = params.kitEntregueEm
+    ? "Reembolso indisponível: o kit já foi retirado."
+    : inicioEvento && agora >= inicioEvento
+      ? "Reembolso indisponível: o prazo encerrou com o início do evento."
+      : null;
 
   return {
     dataCompra,
     prazoReembolsoDias,
     dataLimiteReembolso,
     eventoComDataAlterada,
-    permiteSolicitarReembolso: pedidoAprovado && dentroDoPrazo,
-    motivoIndisponibilidadeReembolso: definirMotivoIndisponibilidade({
+    permiteSolicitarReembolso: pedidoAprovado && dentroDoPrazo && !motivoBloqueio,
+    motivoIndisponibilidadeReembolso: motivoBloqueio ?? definirMotivoIndisponibilidade({
       pedidoAprovado,
       dentroDoPrazo,
       eventoComDataAlterada,

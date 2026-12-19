@@ -7,6 +7,9 @@ const DURACAO_SESSAO_MS = 8 * 60 * 60 * 1000;
 type SessaoAdmin = {
   expiraEm: number;
   nonce: string;
+  role?: "admin" | "kit_delivery";
+  revision?: number;
+  accessId?: string;
 };
 
 export function autenticarSenhaAdmin(senha: unknown) {
@@ -25,17 +28,21 @@ export function autenticarSenhaAdmin(senha: unknown) {
   return compararComSeguranca(senha, senhaConfigurada);
 }
 
-export function criarCookieSessaoAdmin() {
+export function criarCookieSessaoAdmin(role: "admin" | "kit_delivery" = "admin", revision?: number, accessId?: string) {
   const segredo = obterSegredo();
   const sessao: SessaoAdmin = {
     expiraEm: Date.now() + DURACAO_SESSAO_MS,
     nonce: randomUUID(),
+    role,
+    accessId,
+    ...(revision === undefined ? {} : { revision }),
   };
   const payload = Buffer.from(JSON.stringify(sessao)).toString("base64url");
   const assinatura = assinar(payload, segredo);
   return {
     cookie: `${NOME_COOKIE}=${payload}.${assinatura}; Path=/; HttpOnly; ${atributosCookie()}; Max-Age=28800`,
     expiraEm: new Date(sessao.expiraEm),
+    nonce: sessao.nonce,
   };
 }
 
@@ -45,10 +52,10 @@ export function limparCookieSessaoAdmin() {
 
 export function sessaoAdminValida(req: Request) {
   if (!autenticacaoAdminHabilitada()) return false;
-  return Boolean(obterSessaoAdmin(req));
+  return obterSessaoAdmin(req)?.role === "admin";
 }
 
-export function obterSessaoAdmin(req: Request): { expiraEm: Date } | null {
+export function obterSessaoAdmin(req: Request): { expiraEm: Date; role: "admin" | "kit_delivery"; revision?: number; accessId?: string; nonce: string } | null {
   if (!autenticacaoAdminHabilitada()) return null;
   try {
     const valor = lerCookie(req.headers.cookie, NOME_COOKIE);
@@ -60,8 +67,9 @@ export function obterSessaoAdmin(req: Request): { expiraEm: Date } | null {
     }
 
     const sessao = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as SessaoAdmin;
+    if (sessao.role !== undefined && sessao.role !== 'admin' && sessao.role !== 'kit_delivery') return null;
     return typeof sessao.expiraEm === "number" && sessao.expiraEm > Date.now()
-      ? { expiraEm: new Date(sessao.expiraEm) }
+      ? { expiraEm: new Date(sessao.expiraEm), role: sessao.role ?? "admin", revision: sessao.revision, accessId: sessao.accessId, nonce: sessao.nonce }
       : null;
   } catch {
     return null;

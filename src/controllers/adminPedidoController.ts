@@ -17,8 +17,25 @@ export async function verificarPagamentoAdmin(req: Request, res: Response) {
   }
 }
 
+import { participanteTesteKit, obterParticipanteTesteKit } from '../services/kitDeliveryTestService.js';
+
 export async function obterPedidoAdmin(req: Request, res: Response) {
   try {
+    if (participanteTesteKit(String(req.params.id))) {
+      res.setHeader('Cache-Control', 'no-store');
+      return res.json(await obterParticipanteTesteKit(String(req.params.id)));
+    }
+    if (res.locals.teamEvent) {
+      const pedido = await prisma.pedido.findUnique({ where: { id: String(req.params.id) }, select: {
+        id: true, nomePessoa: true, cpf: true, email: true, dataNascimento: true, contato: true,
+        nomeEvento: true, lote: true, status: true, numeroCamisa: true, nomeNaCamisa: true,
+        corCamisa: true, equipe: true, atualizadoEm: true, kitEntregueEm: true,
+        codigoPedido: true, numeroInscricao: true,
+      } });
+      if (!pedido || pedido.nomeEvento !== res.locals.teamEvent) return res.status(403).json({ erro: 'Inscrição indisponível para este acesso.' });
+      res.setHeader('Cache-Control', 'no-store');
+      return res.json(pedido);
+    }
     const pedido = await prisma.pedido.findUnique({
       where: { id: String(req.params.id) },
       include: {

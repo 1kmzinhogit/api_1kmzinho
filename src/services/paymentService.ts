@@ -804,7 +804,7 @@ async function sincronizarPagamentoMp(pagamentoMp: Awaited<ReturnType<Payment['g
     respostaRaw: pagamentoMp as object,
   });
 
-  if (!pedidoSincronizado.pagamentoExcedente && statusMapeado === "CANCELADO" && pedidoSincronizado.status === 'CANCELADO' && pedidoSincronizado.idPagamento === String(pagamentoMp.id)) {
+  if (!pedidoSincronizado.pagamentoExcedente && ['refunded', 'charged_back'].includes(status ?? '') && pedidoSincronizado.status === 'CANCELADO' && pedidoSincronizado.idPagamento === String(pagamentoMp.id)) {
     await marcarSolicitacoesPendentesComoProcessadas(pedido.id);
   }
 
@@ -859,7 +859,7 @@ export async function processarWebhookPagamentoSimulado(params: {
     respostaRaw,
   });
 
-  if (statusMapeado === "CANCELADO" && pedidoSincronizado.status === 'CANCELADO' && pedidoSincronizado.idPagamento === params.idPagamentoMp) {
+  if (['refunded', 'charged_back'].includes(params.statusMp) && pedidoSincronizado.status === 'CANCELADO' && pedidoSincronizado.idPagamento === params.idPagamentoMp) {
     await marcarSolicitacoesPendentesComoProcessadas(pedido.id);
   }
 
@@ -997,7 +997,21 @@ export async function verificarPagamentoPedido(idPedido: string) {
       catch (error) { if ((error as { status?: number }).status !== 404) throw error; }
     }
     // Uma compra já confirmada deve ser conferida pelo seu próprio pagamento.
-    if (!candidatos.length || !['APROVADO', 'CANCELADO'].includes(pedido.status)) {
+    // Uma tentativa não paga cancelada pode ocultar outra tentativa aprovada no histórico antigo.
+    const cancelamentoSemPagamento = pedido.status === 'CANCELADO'
+      && pagamentoDireto?.status === 'cancelled' && !pagamentoDireto.date_approved;
+    if (cancelamentoSemPagamento) {
+      for (const historico of pedido.pagamentos ?? []) {
+        if (historico.status !== 'APROVADO' || historico.idPagamentoMp === idConhecido) continue;
+        try {
+          const confirmado = await cliente.get({ id: historico.idPagamentoMp });
+          if (confirmado.external_reference !== pedido.referenciaExterna) throw new Error('Referência do pagamento divergente.');
+          candidatos.push(confirmado);
+        } catch (error) { if ((error as { status?: number }).status !== 404) throw error; }
+      }
+    }
+    if (!candidatos.length || !['APROVADO', 'CANCELADO'].includes(pedido.status)
+      || (cancelamentoSemPagamento && !candidatos.some(p => p.status === 'approved'))) {
       let offset = 0;
       while (true) {
         const busca = await cliente.search({ options: { external_reference: pedido.referenciaExterna, sort: 'date_created', criteria: 'desc', limit: 100, offset } });
@@ -1089,6 +1103,20 @@ async function executarTransacaoComTentativa<T>(operacao: () => Promise<T>): Pro
   throw new Error("Não foi possível concluir a transação.");
 }
 
+async function inicioEventoReembolso(nomeEvento: string, db: Pick<Prisma.TransactionClient, '$queryRaw'> = prisma) {
+  const nome = nomeEvento.normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
+  if (nome === 'km solidario') return new Date('2026-12-17T00:00:00-03:00');
+  const eventos = await db.$queryRaw<Array<{ config: { data?: string; hora?: string; modalidade?: string } | null }>>`
+    SELECT COALESCE(publicado, ultima_publicacao) AS config FROM catalogo_eventos
+    WHERE lower(nome) = lower(${nomeEvento.trim()})
+  `;
+  const config = eventos[0]?.config;
+  if (!config?.data || config.modalidade === 'VIRTUAL') return null;
+  const inicio = new Date(`${config.data}T${config.hora || '00:00'}:00-03:00`);
+  if (!Number.isFinite(inicio.getTime())) throw new Error('Reembolso indisponível: data do evento inválida.');
+  return inicio;
+}
+
 export async function consultarPedidosPorCpf(cpf: string, email: string) {
   const cpfsPossiveis = gerarVariacoesCpf(cpf);
   const emailNormalizado = normalizarEmailCliente(email);
@@ -1120,6 +1148,7 @@ export async function consultarPedidosPorCpf(cpf: string, email: string) {
       distancia: true,
       total: true,
       criadoEm: true,
+      kitEntregueEm: true,
       nomePessoa: true,
       pagamentos: {
         orderBy: { criadoEm: "desc" },
@@ -1133,6 +1162,9 @@ export async function consultarPedidosPorCpf(cpf: string, email: string) {
     await solicitarReconciliacao(pedido.id);
   }
 
+  const inicios = new Map(await Promise.all([...new Set(pedidos.map(p => p.nomeEvento))]
+    .map(async nome => [nome, await inicioEventoReembolso(nome)] as const)));
+
   return pedidos
     .filter((pedido) => credenciaisClienteCorrespondem(pedido, cpf, emailNormalizado))
     .map((pedido) => {
@@ -1140,6 +1172,8 @@ export async function consultarPedidosPorCpf(cpf: string, email: string) {
         status: pedido.status,
         criadoEm: pedido.criadoEm,
         nomeEvento: pedido.nomeEvento,
+        kitEntregueEm: pedido.kitEntregueEm,
+        inicioEvento: inicios.get(pedido.nomeEvento),
       });
 
       return {
@@ -1215,6 +1249,8 @@ async function gerarComprovantePedido(pedido: Pedido) {
     numeroInscricao: pedido.numeroInscricao,
     codigoPedido: pedido.codigoPedido,
     nomePessoa: pedido.nomePessoa,
+    numeroCamisa: pedido.numeroCamisa, nomeNaCamisa: pedido.nomeNaCamisa,
+    corCamisa: pedido.corCamisa, equipe: pedido.equipe,
     nomeEvento: pedido.nomeEvento,
     distancia: pedido.distancia,
     lote: await obterDescricaoKitComprovante(pedido.nomeEvento, pedido.lote),
@@ -1270,6 +1306,8 @@ export async function solicitarReembolsoPedido(params: {
     status: pedido.status,
     criadoEm: pedido.criadoEm,
     nomeEvento: pedido.nomeEvento,
+    kitEntregueEm: pedido.kitEntregueEm,
+    inicioEvento: await inicioEventoReembolso(pedido.nomeEvento),
   });
 
   if (!infoReembolso.permiteSolicitarReembolso) {
@@ -1404,65 +1442,70 @@ export async function reembolsarPedido(params: {
   amount?: number;
   ignorarPrazo?: boolean;
 }) {
-  const pedido = await prisma.pedido.findUnique({
-    where: { id: params.idPedido },
-    include: { pagamentos: true },
-  });
+  return prisma.$transaction(async tx => {
+    // Impede entrega do kit e dois estornos concorrentes enquanto o pedido é conferido.
+    await tx.$queryRaw`SELECT id FROM pedidos WHERE id = ${params.idPedido} FOR UPDATE`;
+    const pedido = await tx.pedido.findUnique({
+      where: { id: params.idPedido },
+      include: { pagamentos: true },
+    });
 
-  if (!pedido) {
-    throw new Error("Pedido não encontrado.");
-  }
-
-  if (pedido.status !== "APROVADO") {
-    throw new Error("Apenas pedidos aprovados podem ser reembolsados.");
-  }
-
-  const infoReembolso = calcularInfoReembolso({
-    status: pedido.status,
-    criadoEm: pedido.criadoEm,
-    nomeEvento: pedido.nomeEvento,
-  });
-
-  if (!params.ignorarPrazo && !infoReembolso.permiteSolicitarReembolso) {
-    throw new Error(
-      infoReembolso.motivoIndisponibilidadeReembolso ??
-        "Pedido fora do prazo permitido para reembolso."
-    );
-  }
-
-  const idPagamentoMp =
-    pedido.idPagamento ?? pedido.pagamentos.at(-1)?.idPagamentoMp;
-
-  if (!idPagamentoMp) {
-    throw new Error("Pedido não possui pagamento confirmado para reembolso.");
-  }
-
-  if (params.amount !== undefined) {
-    if (!Number.isFinite(params.amount) || params.amount <= 0) {
-      throw new Error("Valor de reembolso inválido.");
+    if (!pedido) {
+      throw new Error("Pedido não encontrado.");
     }
 
-    if (params.amount !== pedido.total) {
-      throw new Error("Esta API permite apenas reembolso total do pedido.");
+    if (pedido.status !== "APROVADO") {
+      throw new Error("Apenas pedidos aprovados podem ser reembolsados.");
     }
-  }
 
-  const clienteReembolso = new PaymentRefund(mp);
-  const reembolso = await clienteReembolso.create({
-    payment_id: idPagamentoMp,
-    body: params.amount ? { amount: params.amount } : undefined,
-  });
+    const infoReembolso = calcularInfoReembolso({
+      status: pedido.status,
+      criadoEm: pedido.criadoEm,
+      nomeEvento: pedido.nomeEvento,
+      kitEntregueEm: pedido.kitEntregueEm,
+      inicioEvento: await inicioEventoReembolso(pedido.nomeEvento, tx),
+    });
 
-  if (reembolso.status !== "approved") {
-    throw new Error(`Reembolso não aprovado pelo Mercado Pago: ${reembolso.status ?? "sem status"}.`);
-  }
+    if (infoReembolso.motivoIndisponibilidadeReembolso?.startsWith('Reembolso indisponível:') ||
+        (!params.ignorarPrazo && !infoReembolso.permiteSolicitarReembolso)) {
+      throw new Error(
+        infoReembolso.motivoIndisponibilidadeReembolso ??
+          "Pedido fora do prazo permitido para reembolso."
+      );
+    }
 
-  await prisma.$transaction([
-    prisma.pedido.update({
+    const idPagamentoMp =
+      pedido.idPagamento ?? pedido.pagamentos.at(-1)?.idPagamentoMp;
+
+    if (!idPagamentoMp) {
+      throw new Error("Pedido não possui pagamento confirmado para reembolso.");
+    }
+
+    if (params.amount !== undefined) {
+      if (!Number.isFinite(params.amount) || params.amount <= 0) {
+        throw new Error("Valor de reembolso inválido.");
+      }
+
+      if (params.amount !== pedido.total) {
+        throw new Error("Esta API permite apenas reembolso total do pedido.");
+      }
+    }
+
+    const clienteReembolso = new PaymentRefund(mp);
+    const reembolso = await clienteReembolso.create({
+      payment_id: idPagamentoMp,
+      body: params.amount ? { amount: params.amount } : undefined,
+    });
+
+    if (reembolso.status !== "approved") {
+      throw new Error(`Reembolso não aprovado pelo Mercado Pago: ${reembolso.status ?? "sem status"}.`);
+    }
+
+    await tx.pedido.update({
       where: { id: pedido.id },
       data: { status: "CANCELADO" },
-    }),
-    prisma.pagamento.upsert({
+    });
+    await tx.pagamento.upsert({
       where: { idPagamentoMp },
       update: {
         status: "CANCELADO",
@@ -1477,17 +1520,17 @@ export async function reembolsarPedido(params: {
         respostaRaw: { refund: reembolso as object },
         idPedido: pedido.id,
       },
-    }),
-  ]);
+    });
 
-  await marcarSolicitacoesPendentesComoProcessadas(pedido.id);
+    await marcarSolicitacoesPendentesComoProcessadas(pedido.id, tx);
 
-  return {
-    idPedido: pedido.id,
-    status: "CANCELADO",
-    idReembolso: reembolso.id,
-    valorReembolsado: reembolso.amount,
-  };
+    return {
+      idPedido: pedido.id,
+      status: "CANCELADO",
+      idReembolso: reembolso.id,
+      valorReembolsado: reembolso.amount,
+    };
+  }, { timeout: 30_000 });
 }
 
 export async function cancelarPagamentoPendente(params: {
@@ -1553,8 +1596,8 @@ export async function cancelarPagamentoPendente(params: {
   };
 }
 
-async function marcarSolicitacoesPendentesComoProcessadas(idPedido: string) {
-  await prisma.$executeRaw`
+async function marcarSolicitacoesPendentesComoProcessadas(idPedido: string, db: Pick<Prisma.TransactionClient, '$executeRaw'> = prisma) {
+  await db.$executeRaw`
     UPDATE solicitacoes_reembolso
     SET
       status = 'PROCESSADO',

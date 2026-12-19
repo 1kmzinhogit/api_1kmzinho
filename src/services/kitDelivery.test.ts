@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { after, afterEach, before, mock, test } from 'node:test';
+import { after, afterEach, before, beforeEach, mock, test } from 'node:test';
 import type { AddressInfo } from 'node:net';
 import { Prisma } from '@prisma/client';
 
@@ -15,6 +15,7 @@ global.prismaGlobal = {
   pedido: { findUnique: unexpected, updateMany: unexpected, count: unexpected, findMany: unexpected, findFirst: unexpected },
   pagamento: { findFirst: unexpected },
   configLote: { findFirst: unexpected, findMany: unexpected },
+  $queryRaw: unexpected, $executeRaw: unexpected, $transaction: unexpected,
   entregaKitTeste: { findMany: unexpected, create: unexpected, deleteMany: unexpected },
 } as unknown as import('@prisma/client').PrismaClient;
 
@@ -39,6 +40,17 @@ before(async () => {
   if (!server.listening) await new Promise<void>((resolve) => server.once('listening', resolve));
   origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });
+beforeEach(() => {
+  mock.method(prisma, '$queryRaw', async () => []);
+  mock.method(prisma, '$executeRaw', async () => 1);
+  mock.method(prisma.entregaKitTeste, 'findMany', async () => []);
+  let queue = Promise.resolve();
+  mock.method(prisma, '$transaction', (callback: (client: typeof prisma) => Promise<unknown>) => {
+    const result = queue.then(() => callback(prisma));
+    queue = result.then(() => undefined, () => undefined);
+    return result;
+  });
+});
 afterEach(() => mock.restoreAll());
 after(async () => { await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve())); });
 
@@ -48,6 +60,7 @@ test('consulta, baixa e comprovante exigem sessão administrativa', async () => 
     ['PATCH', `/admin/pedidos/${id}/kit`],
     ['GET', `/admin/pedidos/${id}/comprovante`],
     ['GET', '/admin/entrega-kits/eventos'],
+    ['GET', '/admin/entrega-kits/resumo'],
     ['POST', '/admin/entrega-kits/teste/reiniciar'],
   ]) {
     const response = await fetch(`${origin}${path}`, { method });
@@ -74,6 +87,55 @@ test('CPF com e sem pontuação usa correspondência exata, evento e todas as da
   }
 });
 
+test('entrega prioriza inscrição aprovada antes da paginação, preservando tentativas pendentes', async () => {
+  const pending = Array.from({ length: 25 }, (_, index) => ({ ...order, id: `pending-${index}`, status: 'PENDENTE' }));
+  const approved = { ...order, id: 'approved-old' };
+  let rows = [...pending, approved];
+  const filtered = (where?: Prisma.PedidoWhereInput) => {
+    const status = Array.isArray(where?.AND) ? where.AND[1]?.status : undefined;
+    return status === 'APROVADO' ? rows.filter(row => row.status === 'APROVADO')
+      : typeof status === 'object' && status && status.not === 'APROVADO' ? rows.filter(row => row.status !== 'APROVADO') : rows;
+  };
+  mock.method(prisma.pedido, 'count', async ({ where }: Prisma.PedidoCountArgs) => filtered(where).length);
+  mock.method(prisma.pedido, 'findMany', async ({ where, skip = 0, take = 20 }: Prisma.PedidoFindManyArgs) => filtered(where).slice(skip, skip + take));
+  const query = '/admin/inscricoes?cpf=12345678900&entregaKit=true';
+  const firstResponse = await fetch(origin + query, { headers: headers() });
+  const first = await firstResponse.json();
+  assert.equal(firstResponse.headers.get('cache-control'), 'no-store');
+  assert.equal(first.totalAprovadas, 1);
+  assert.equal(first.pedidos[0].id, approved.id);
+  assert.equal(first.pedidos.length, 20);
+  assert.equal(first.pedidos[1].status, 'PENDENTE');
+  const second = await (await fetch(origin + query + '&pagina=2', { headers: headers() })).json();
+  assert.equal(second.pedidos.length, 6);
+  assert.equal(new Set([...first.pedidos, ...second.pedidos].map(row => row.id)).size, 26);
+  const normal = await (await fetch(origin + '/admin/inscricoes?cpf=12345678900', { headers: headers() })).json();
+  assert.equal(normal.pedidos[0].status, 'PENDENTE');
+  assert.equal(normal.totalAprovadas, undefined);
+  rows = [...pending.slice(0, 4), ...Array.from({ length: 23 }, (_, index) => ({ ...approved, id: `approved-${index}` }))];
+  const split = await (await fetch(origin + query + '&pagina=2', { headers: headers() })).json();
+  assert.equal(split.totalAprovadas, 23);
+  assert.deepEqual(split.pedidos.map((row: { status: string }) => row.status), ['APROVADO', 'APROVADO', 'APROVADO', 'PENDENTE', 'PENDENTE', 'PENDENTE', 'PENDENTE']);
+  rows = pending;
+  const onlyPending = await (await fetch(origin + query, { headers: headers() })).json();
+  assert.equal(onlyPending.totalAprovadas, 0);
+  assert.ok(onlyPending.pedidos.every((row: { status: string }) => row.status === 'PENDENTE'));
+});
+
+test('consulta de kits mostra data do reembolso confirmado sem expor dados brutos', async () => {
+  mock.method(prisma.pedido, 'count', async () => 1);
+  mock.method(prisma.pedido, 'findMany', async () => [{ ...order, status: 'CANCELADO', pagamentos: [{
+    status: 'CANCELADO', criadoEm: order.criadoEm, respostaRaw: { status: 'refunded', payer: { email: 'privado@example.test' },
+      refunds: [{ status: 'approved', amount: 85, date_created: '2026-12-15T10:30:45-03:00' }] },
+  }] }]);
+  const response = await fetch(`${origin}/admin/inscricoes?cpf=12345678900`, { headers: headers() });
+  assert.equal(response.status, 200);
+  const pedido = (await response.json()).pedidos[0];
+  assert.equal(pedido.statusReembolso, 'CONFIRMADO');
+  assert.equal(pedido.reembolsadoEm, '2026-12-15T13:30:45.000Z');
+  assert.equal(pedido.pagamentos, undefined);
+});
+
 test('consulta rejeita CPF incompleto e IDs inválidos antes de acessar dados', async () => {
   mock.method(console, 'error', () => undefined);
   for (const cpf of ['', '123', '123456789001', 'abc12345678900', '123&cpf=456']) {
@@ -97,6 +159,42 @@ test('baixa registra data/hora sem alterar status financeiro', async () => {
   const query = update.mock.calls[0]!.arguments[0]!;
   assert.deepEqual(query.where, { id, status: 'APROVADO', kitEntregueEm: null });
   assert.deepEqual(Object.keys(query.data), ['kitEntregueEm']);
+});
+
+test('terceiro fica no registro da entrega sem alterar titular ou pagamento', async () => {
+  const update = mock.method(prisma.pedido, 'updateMany', async () => ({ count: 1 }));
+  const audit = mock.method(prisma, '$executeRaw', async () => 1);
+  const response = await fetch(`${origin}/admin/pedidos/${id}/kit`, { method: 'PATCH', headers: headers(),
+    body: JSON.stringify({ recebedorTerceiro: { nomeCompleto: ' Maria  da Silva ', cpf: '529.982.247-25' } }) });
+  assert.equal(response.status, 200);
+  assert.deepEqual((await response.json()).recebedorTerceiro, { nomeCompleto: 'Maria da Silva', cpf: '52998224725' });
+  assert.deepEqual(Object.keys(update.mock.calls[0]!.arguments[0]!.data), ['kitEntregueEm']);
+  const args = audit.mock.calls[0]!.arguments as unknown[];
+  assert.ok(args.includes('Maria da Silva'));
+  assert.ok(args.includes('52998224725'));
+});
+
+test('dados inválidos do terceiro impedem qualquer baixa', async () => {
+  const update = mock.method(prisma.pedido, 'updateMany', async () => ({ count: 1 }));
+  for (const recebedorTerceiro of [null, [], {}, { nomeCompleto: 'Maria', cpf: '52998224725' },
+    { nomeCompleto: 'Maria Silva', cpf: '11111111111' }, { nomeCompleto: 'Maria Silva', cpf: '52998224724' }]) {
+    const response = await fetch(`${origin}/admin/pedidos/${id}/kit`, { method: 'PATCH', headers: headers(), body: JSON.stringify({ recebedorTerceiro }) });
+    assert.equal(response.status, 400);
+  }
+  assert.equal(update.mock.callCount(), 0);
+});
+
+test('consulta recupera o terceiro vinculado ao horário desta entrega', async () => {
+  const kitEntregueEm = new Date('2026-12-15T12:00:00.000Z');
+  mock.method(prisma.pedido, 'count', async () => 1);
+  mock.method(prisma.pedido, 'findMany', async () => [{ ...order, kitEntregueEm }]);
+  mock.method(prisma, '$queryRaw', async () => [
+    { pedido_id: id, entregue_em: new Date('2026-12-14T12:00:00.000Z'), nome_terceiro: 'Terceiro Antigo', cpf_terceiro: '11144477735' },
+    { pedido_id: id, entregue_em: kitEntregueEm, nome_terceiro: 'Maria Silva', cpf_terceiro: '52998224725' },
+  ]);
+  const response = await fetch(`${origin}/admin/inscricoes?cpf=12345678900`, { headers: headers() });
+  assert.equal(response.status, 200);
+  assert.deepEqual((await response.json()).pedidos[0].recebedorTerceiro, { nomeCompleto: 'Maria Silva', cpf: '52998224725' });
 });
 
 test('pendente, rejeitado e cancelado não permitem entrega', async () => {
@@ -143,6 +241,25 @@ test('duas baixas simultâneas têm apenas um sucesso na escrita condicional', a
   assert.equal(writes, 1);
 });
 
+test('aprovação grava responsável da sessão na mesma transação; repetição não duplica auditoria', async () => {
+  const { confirmarEntregaKit } = await import('./kitDeliveryService.js');
+  const operador = { sessao_id: '22222222-2222-4222-8222-222222222222', acesso_id: '33333333-3333-4333-8333-333333333333', nome_completo: 'Operador Teste', cpf: '52998224725' };
+  let delivered: Date | null = null;
+  mock.method(prisma.pedido, 'updateMany', async ({ data }: Prisma.PedidoUpdateManyArgs) => {
+    if (delivered) return { count: 0 };
+    delivered = data.kitEntregueEm as Date; return { count: 1 };
+  });
+  mock.method(prisma.pedido, 'findUnique', async () => ({ ...order, kitEntregueEm: delivered }));
+  const writes = mock.method(prisma, '$executeRaw', async () => 1);
+  await confirmarEntregaKit(id, undefined, operador);
+  assert.equal(writes.mock.callCount(), 1);
+  const values = writes.mock.calls[0]!.arguments as unknown[];
+  assert.ok(values.includes(operador.nome_completo)); assert.ok(values.includes(operador.cpf));
+  assert.ok(values.includes(operador.sessao_id)); assert.ok(values.includes(operador.acesso_id));
+  await assert.rejects(confirmarEntregaKit(id, undefined, operador), /KIT JÁ ENTREGUE/);
+  assert.equal(writes.mock.callCount(), 1);
+});
+
 test('admin vê o mesmo PDF da sacola sem exigir e-mail do participante', async () => {
   mock.method(prisma.pedido, 'findUnique', async () => order);
   mock.method(prisma.pedido, 'findFirst', async () => order);
@@ -178,10 +295,10 @@ test('evento fictício aparece apenas na lista administrativa de entrega', async
   const body = await events.json();
   const fake = body.eventos.find((event: { nomeEvento: string }) => event.nomeEvento === EVENTO_TESTE_KITS);
   assert.equal(fake.somentePainel, true);
-  assert.equal(fake.cpfsTeste.length, 96);
+  assert.equal(fake.cpfsTeste.length, 156);
   assert.equal(fake.origemTeste, 'Desafio Silvetes 2027');
-  assert.equal(fake.totalParticipantesTeste, 96);
-  assert.deepEqual(fake.contagemStatusTeste, { APROVADO: 68, PENDENTE: 24, REJEITADO: 1, CANCELADO: 3 });
+  assert.equal(fake.totalParticipantesTeste, 156);
+  assert.deepEqual(fake.contagemStatusTeste, { APROVADO: 116, PENDENTE: 32, REJEITADO: 3, CANCELADO: 5 });
   for (const example of fake.exemplosTeste) {
     assert.equal(participantesTesteKits.find(order => order.cpf === example.cpf)?.status, example.status);
   }
@@ -205,6 +322,33 @@ test('consulta de teste usa apenas o armazenamento fictício e exige CPF complet
   assert.equal(missing.status, 400);
 });
 
+test('entrega fictícia também vincula terceiro e recupera os dados na consulta', async () => {
+  const fake = participantesTesteKits[0]!;
+  let date: Date | null = null;
+  let recipient: Record<string, unknown> | undefined;
+  mock.method(prisma.entregaKitTeste, 'create', async ({ data }: Prisma.EntregaKitTesteCreateArgs) => {
+    date = data.kitEntregueEm as Date;
+    return data;
+  });
+  mock.method(prisma.entregaKitTeste, 'findMany', async () => date ? [{ id: fake.id, kitEntregueEm: date }] : []);
+  mock.method(prisma, '$queryRaw', async (parts: TemplateStringsArray) => parts.join('').includes('nome_terceiro') && recipient ? [recipient] : []);
+  mock.method(prisma, '$executeRaw', async (parts: TemplateStringsArray, ...values: unknown[]) => {
+    if (parts.join('').includes('INSERT INTO aprovacoes_entrega_kits')) {
+      recipient = { pedido_id: fake.id, entregue_em: date, nome_terceiro: values.at(-2), cpf_terceiro: values.at(-1) };
+    }
+    return 1;
+  });
+  const current = await (await fetch(`${origin}/admin/pedidos/${fake.id}`, { headers: headers() })).json();
+  const response = await fetch(`${origin}/admin/pedidos/${fake.id}/kit`, { method: 'PATCH', headers: headers(), body: JSON.stringify({
+    esperadoAtualizadoEm: current.atualizadoEm, recebedorTerceiro: { nomeCompleto: 'Maria Silva', cpf: '52998224725' },
+  }) });
+  assert.equal(response.status, 200);
+  const query = new URLSearchParams({ nomeEvento: EVENTO_TESTE_KITS, cpf: fake.cpf });
+  const result = await (await fetch(`${origin}/admin/inscricoes?${query}`, { headers: headers() })).json();
+  assert.deepEqual(result.pedidos[0].recebedorTerceiro, { nomeCompleto: 'Maria Silva', cpf: '52998224725' });
+  assert.equal(result.pedidos[0].cpf, fake.cpf);
+});
+
 test('25 mesas simultâneas só registram uma entrega fictícia', async () => {
   const dates = new Map<string, Date>();
   mock.method(prisma.entregaKitTeste, 'create', async ({ data }: Prisma.EntregaKitTesteCreateArgs) => {
@@ -212,8 +356,10 @@ test('25 mesas simultâneas só registram uma entrega fictícia', async () => {
     dates.set(data.id, data.kitEntregueEm as Date);
     return data;
   });
+  mock.method(prisma.entregaKitTeste, 'findMany', async () => [...dates].map(([id, kitEntregueEm]) => ({ id, kitEntregueEm })));
   const fake = participantesTesteKits[0]!;
-  const responses = await Promise.all(Array.from({ length: 25 }, () => fetch(`${origin}/admin/pedidos/${fake.id}/kit`, { method: 'PATCH', headers: headers(), body: '{}' })));
+  const current = await (await fetch(`${origin}/admin/pedidos/${fake.id}`, { headers: headers() })).json();
+  const responses = await Promise.all(Array.from({ length: 25 }, () => fetch(`${origin}/admin/pedidos/${fake.id}/kit`, { method: 'PATCH', headers: headers(), body: JSON.stringify({ esperadoAtualizadoEm: current.atualizadoEm }) })));
   assert.equal(responses.filter(response => response.status === 200).length, 1);
   assert.equal(responses.filter(response => response.status === 409).length, 24);
   assert.equal(dates.size, 1);
@@ -237,24 +383,26 @@ test('reiniciar teste exige confirmação e só pode apagar os IDs fictícios co
   assert.deepEqual(remove.mock.calls[0]!.arguments[0]!.where, { id: { in: participantesTesteKits.map(order => order.id) } });
 });
 
-test('participante fictício não gera comprovante financeiro', async () => {
+test('participante fictício gera PDF de teste sem pagamento real', async () => {
   const response = await fetch(`${origin}/admin/pedidos/${participantesTesteKits[0]!.id}/comprovante`, { headers: headers() });
-  assert.equal(response.status, 409);
-  assert.match((await response.json()).erro, /fictícios/);
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('cache-control'), 'no-store');
+  assert.equal(Buffer.from(await response.arrayBuffer()).subarray(0, 4).toString(), '%PDF');
 });
 
 test('cópia da Silvetes usa identidades fictícias, preserva volume e não inventa camisa', () => {
-  assert.equal(participantesTesteKits.length, 96);
-  assert.equal(new Set(participantesTesteKits.map(order => order.id)).size, 96);
-  assert.equal(new Set(participantesTesteKits.map(order => order.cpf)).size, 96);
-  assert.deepEqual(informacoesTesteKits.contagemStatusTeste, { APROVADO: 68, PENDENTE: 24, REJEITADO: 1, CANCELADO: 3 });
-  for (const order of participantesTesteKits) {
+  assert.equal(participantesTesteKits.length, 156);
+  assert.equal(new Set(participantesTesteKits.map(order => order.id)).size, 156);
+  assert.equal(new Set(participantesTesteKits.map(order => order.cpf)).size, 156);
+  assert.deepEqual(informacoesTesteKits.contagemStatusTeste, { APROVADO: 116, PENDENTE: 32, REJEITADO: 3, CANCELADO: 5 });
+  for (const order of participantesTesteKits.slice(0, 96)) {
     assert.match(order.nomePessoa, /^Participante Teste \d+$/);
     assert.match(order.cpf, /^00000000\d{3}$/);
     assert.match(order.codigoPedido, /^TESTE-SILVETES-/);
     assert.equal(order.nomeEvento, EVENTO_TESTE_KITS);
-    assert.equal(order.email, null);
-    assert.equal(order.contato, 'Fictício');
+    assert.match(order.email, /^participante\.teste\d+@example\.invalid$/);
+    assert.match(order.dataNascimento, /^1990-\d{2}-15$/);
+    assert.equal(order.contato, '00000000000');
     assert.equal(Boolean(order.numeroCamisa), false);
     assert.equal(order.somenteTeste, true);
     assert.equal('idPagamento' in order, false);
@@ -299,6 +447,26 @@ test('nome aproximado encontra inscrições antes da paginação e respeita o ev
   assert.equal(body.total, 2);
   assert.equal(body.totalPaginas, 2);
   assert.deepEqual(body.pedidos.map((pedido: { id: string }) => pedido.id), [id]);
+});
+
+test('nome aproximado mantém aprovados primeiro após carregar os detalhes da página', async () => {
+  const aprovadoRecente = { ...order, id: 'aprovado-recente', nomePessoa: 'João Silva', status: 'APROVADO' };
+  const aprovadoAntigo = { ...order, id: 'aprovado-antigo', nomePessoa: 'João Silva', status: 'APROVADO' };
+  const pendente = { ...order, id: 'pendente-recente', nomePessoa: 'João Silva', status: 'PENDENTE' };
+  const cancelado = { ...order, id: 'cancelado', nomePessoa: 'João Silva', status: 'CANCELADO' };
+  const count = mock.method(prisma.pedido, 'count', unexpected);
+  mock.method(prisma.pedido, 'findMany', async (args: Prisma.PedidoFindManyArgs) => {
+    if (args.select?.email) return [pendente, aprovadoAntigo, aprovadoRecente];
+    const status = (args.where?.AND as Prisma.PedidoWhereInput[])[1]?.status;
+    return status === 'APROVADO' ? [aprovadoRecente, aprovadoAntigo] : [pendente, cancelado];
+  });
+  const response = await fetch(`${origin}/admin/inscricoes?nomeAproximado=joao%20sliva&nomeEvento=Corrida%20Local&entregaKit=true&limite=3`, { headers: headers() });
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.total, 4);
+  assert.equal(body.totalAprovadas, 2);
+  assert.deepEqual(body.pedidos.map((pedido: { id: string }) => pedido.id), ['aprovado-recente', 'aprovado-antigo', 'pendente-recente']);
+  assert.equal(count.mock.callCount(), 0);
 });
 
 test('novos filtros inválidos são rejeitados antes de consultar o banco', async () => {

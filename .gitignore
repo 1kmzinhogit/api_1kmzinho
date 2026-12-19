@@ -45,3 +45,21 @@ coverage
 
 !/prisma/migrations/20261219000000_contadores_codigo_pedido/
 !/prisma/migrations/20261219000000_contadores_codigo_pedido/migration.sql
+
+!/prisma/migrations/20261214000000_acessos_kits_evento/
+!/prisma/migrations/20261214000000_acessos_kits_evento/migration.sql
+
+!/prisma/migrations/20261212000000_atendimentos_kits_teste/
+!/prisma/migrations/20261212000000_atendimentos_kits_teste/migration.sql
+
+!/prisma/migrations/20261213000000_acesso_entrega/
+!/prisma/migrations/20261213000000_acesso_entrega/migration.sql
+
+!/prisma/migrations/20261215000000_identificacao_entrega_kits/
+!/prisma/migrations/20261215000000_identificacao_entrega_kits/migration.sql
+
+!/prisma/migrations/20261215000001_operador_fixo_perfil/
+!/prisma/migrations/20261215000001_operador_fixo_perfil/migration.sql
+
+!/prisma/migrations/20261215000002_recebedor_terceiro/
+!/prisma/migrations/20261215000002_recebedor_terceiro/migration.sql

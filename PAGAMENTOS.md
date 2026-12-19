@@ -28,6 +28,15 @@
 - Retorno e Minhas compras consultam a API a cada quatro segundos por até cinco minutos enquanto pendentes. As consultas pausam com a aba oculta. Depois desse prazo, o usuário pode consultar Minhas compras novamente. O painel atualiza pedidos a cada cinco segundos enquanto visível.
 - Comprovantes usam os campos existentes de reserva e envio; erros de SMTP não desfazem a aprovação. Relatórios mantêm a recuperação periódica já existente. O envio de e-mail tem semântica de pelo menos uma tentativa: uma queda entre aceitação pelo SMTP e gravação do envio pode causar duplicação, sem duplicar a inscrição.
 
+## Prevenção de reembolso após utilização
+
+- A retirada registrada em `kitEntregueEm` bloqueia novas solicitações e estornos pela API, inclusive administrativos.
+- A KM Solidário bloqueia reembolsos a partir de `2026-12-17T00:00:00-03:00`, mesmo quando o prazo de sete ou 30 dias ainda estiver aberto.
+- Outras corridas presenciais do catálogo usam a data e o horário da publicação atual, ou da última publicação quando não estão publicadas. Sem horário, o bloqueio começa à meia-noite de Brasília. Eventos virtuais e eventos legados sem data no catálogo mantêm a regra por prazo e retirada do kit.
+- A consulta do cliente informa a indisponibilidade e limita `dataLimiteReembolso` ao início do evento quando esse início ocorrer antes do prazo original. O instante inicial do evento já está bloqueado.
+- O estorno confere o pedido sob bloqueio de linha até concluir a atualização financeira, impedindo retirada de kit ou outro estorno concorrente. `ignorarPrazo` não contorna os bloqueios por kit ou início do evento.
+- Validação isolada, com banco e Mercado Pago simulados: `node --import tsx --test src/services/refundRules.test.ts src/services/refundProtection.test.ts`.
+
 ## Verificação e diagnóstico
 
 ```sh

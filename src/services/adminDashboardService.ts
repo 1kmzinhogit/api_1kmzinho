@@ -3,10 +3,12 @@ import { type Prisma, type StatusPedido } from "@prisma/client";
 import { prisma } from "../config/db.js";
 import { listarStatusLotes } from "./paymentService.js";
 import { obterDataPagamento } from "./paymentSyncRules.js";
+import { obterInfoReembolso } from './paymentRefundInfo.js';
 import { gerarVariacoesCpf } from "./customerAccessRules.js";
 import { birthDateVariants, prepareApproximateName } from "./participantSearchRules.js";
 import { paginarNomesAproximados } from './participantSearchService.js';
 import { EVENTO_TESTE_KITS, listarParticipantesTesteKits } from './kitDeliveryTestService.js';
+import { recebedoresEntregas } from './kitDeliveryAudit.js';
 
 type FiltrosDashboard = {
   nomeEvento?: string;
@@ -181,6 +183,8 @@ export async function obterResumoDashboard(filtros: FiltrosDashboard) {
 }
 
 export async function listarPedidosDashboard(query: Record<string, unknown>) {
+  if (query.entregaKit !== undefined && !['true', 'false'].includes(query.entregaKit as string)) throw new Error('Filtro de entrega inválido.');
+  const entregaKit = query.entregaKit === 'true';
   const filtros = validarFiltrosDashboard(query);
   const statusTexto = textoOpcional(query.status, "status");
   const status = statusTexto?.toUpperCase() as StatusPedido | undefined;
@@ -208,8 +212,8 @@ export async function listarPedidosDashboard(query: Record<string, unknown>) {
   const pagina = numeroPagina(query.pagina, "pagina", 1, Number.MAX_SAFE_INTEGER);
   const limite = numeroPagina(query.limite, "limite", 20, 100);
   if (filtros.nomeEvento === EVENTO_TESTE_KITS) {
-    if (!cpf) throw new Error('CPF inválido. Informe o CPF fictício para consultar o evento de teste.');
-    return listarParticipantesTesteKits(cpf, pagina, limite);
+    if (!cpf && !email && !nascimento && !nome) throw new Error('Consulta inválida. Informe CPF, data de nascimento, e-mail ou nome para consultar o evento de teste.');
+    return listarParticipantesTesteKits({ cpf, email, dataNascimento: nascimento, nomeAproximado: nome }, pagina, limite, entregaKit);
   }
   const where: Prisma.PedidoWhereInput = {
     ...montarWhere(filtros),
@@ -232,31 +236,45 @@ export async function listarPedidosDashboard(query: Record<string, unknown>) {
   }
 
   const paginaNomes = matchName
-    ? await paginarNomesAproximados(where, matchName, pagina, limite, false)
+    ? await paginarNomesAproximados(where, matchName, pagina, limite, entregaKit)
     : undefined;
   const consultaParticipante = Boolean(cpf || email || nascimento || nome);
-  const [total, pedidos] = await Promise.all([
-    paginaNomes ? Promise.resolve(paginaNomes.total) : prisma.pedido.count({ where }),
-    paginaNomes && !paginaNomes.ids.length ? Promise.resolve([]) : prisma.pedido.findMany({
-      where: paginaNomes ? { AND: [where, { id: { in: paginaNomes.ids } }] } : where,
-      orderBy: [{ criadoEm: 'desc' }, { id: 'desc' }],
-      skip: paginaNomes ? 0 : (pagina - 1) * limite,
-      take: limite,
-      select: {
+  const select = {
         aprovadoEm: true, pagamentoVerificadoEm: true, pagamentoSincronizadoEm: true, resultadoVerificacaoPagamento: true,
-        pagamentos: { where: { status: 'APROVADO' }, orderBy: { criadoEm: 'asc' }, take: 1, select: { status: true, criadoEm: true } },
+        pagamentos: { orderBy: { criadoEm: 'asc' }, select: { status: true, criadoEm: true, respostaRaw: true } },
         id: true, codigoPedido: true, numeroInscricao: true, status: true, nomePessoa: true,
         email: true, contato: true, nomeEvento: true, distancia: true, lote: true,
         categoria: true, equipe: true, numeroCamisa: true, corCamisa: true,
         valorIngresso: true, total: true, criadoEm: true, atualizadoEm: true, comprovanteEnviadoEm: true,
         codigoCupom: true, descontoCupom: true, cpf: consultaParticipante, dataNascimento: consultaParticipante, nomeNaCamisa: true, kitEntregueEm: true,
         itens: { select: { id: true, titulo: true, quantidade: true } },
-      },
-    }),
+  } satisfies Prisma.PedidoSelect;
+  const find = (filter: Prisma.PedidoWhereInput, skip: number, take: number) => prisma.pedido.findMany({
+    where: filter, orderBy: [{ criadoEm: 'desc' }, { id: 'desc' }], skip, take, select,
+  });
+  const [total, totalAprovadas] = paginaNomes
+    ? [paginaNomes.total, entregaKit ? paginaNomes.totalAprovadas : undefined]
+    : await Promise.all([
+    prisma.pedido.count({ where }),
+    entregaKit ? prisma.pedido.count({ where: { AND: [where, { status: 'APROVADO' }] } }) : Promise.resolve(undefined),
   ]);
+  const offset = (pagina - 1) * limite;
+  const aprovadasNaPagina = Math.max(0, Math.min(limite, (totalAprovadas ?? 0) - offset));
+  const pedidos = paginaNomes
+    ? (paginaNomes.ids.length ? await find({ AND: [where, { id: { in: paginaNomes.ids } }] }, 0, limite) : [])
+    : entregaKit ? (await Promise.all([
+    aprovadasNaPagina ? find({ AND: [where, { status: 'APROVADO' }] }, offset, aprovadasNaPagina) : Promise.resolve([]),
+    limite > aprovadasNaPagina ? find({ AND: [where, { status: { not: 'APROVADO' } }] }, Math.max(0, offset - (totalAprovadas ?? 0)), limite - aprovadasNaPagina) : Promise.resolve([]),
+  ])).flat() : await find(where, offset, limite);
+  if (paginaNomes) {
+    const posicoes = new Map(paginaNomes.ids.map((id, indice) => [id, indice]));
+    pedidos.sort((a, b) => posicoes.get(a.id)! - posicoes.get(b.id)!);
+  }
+  const recebedores = await recebedoresEntregas(prisma, pedidos);
   return {
-    pagina, limite, total, totalPaginas: Math.ceil(total / limite),
-    pedidos: pedidos.map(({ pagamentos, ...pedido }) => ({ ...pedido, ...obterDataPagamento(pedido, pagamentos) })),
+    pagina, limite, total, totalPaginas: Math.ceil(total / limite), ...(entregaKit ? { totalAprovadas } : {}),
+    pedidos: pedidos.map(({ pagamentos, ...pedido }) => ({ ...pedido, recebedorTerceiro: recebedores.get(pedido.id) ?? null, ...obterDataPagamento(pedido, pagamentos),
+      ...obterInfoReembolso(pagamentos, pedido.total) })),
   };
 }
 
