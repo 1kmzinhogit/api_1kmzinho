@@ -6,6 +6,7 @@ import { obterDataPagamento } from "./paymentSyncRules.js";
 import { obterInfoReembolso } from './paymentRefundInfo.js';
 import { gerarVariacoesCpf } from "./customerAccessRules.js";
 import { birthDateVariants, prepareApproximateName } from "./participantSearchRules.js";
+import { paginarNomesAproximados } from './participantSearchService.js';
 import { EVENTO_TESTE_KITS, listarParticipantesTesteKits } from './kitDeliveryTestService.js';
 import { recebedoresEntregas } from './kitDeliveryAudit.js';
 
@@ -234,12 +235,9 @@ export async function listarPedidosDashboard(query: Record<string, unknown>) {
     ];
   }
 
-  // A correspondência aproximada ocorre antes da contagem e da paginação.
-  // Apenas IDs e nomes são lidos nesta etapa; os detalhes continuam paginados.
-  if (matchName) {
-    const candidates = await prisma.pedido.findMany({ where, select: { id: true, nomePessoa: true } });
-    where.id = { in: candidates.filter(item => matchName(item.nomePessoa)).map(item => item.id) };
-  }
+  const paginaNomes = matchName
+    ? await paginarNomesAproximados(where, matchName, pagina, limite, entregaKit)
+    : undefined;
   const consultaParticipante = Boolean(cpf || email || nascimento || nome);
   const select = {
         aprovadoEm: true, pagamentoVerificadoEm: true, pagamentoSincronizadoEm: true, resultadoVerificacaoPagamento: true,
@@ -254,16 +252,24 @@ export async function listarPedidosDashboard(query: Record<string, unknown>) {
   const find = (filter: Prisma.PedidoWhereInput, skip: number, take: number) => prisma.pedido.findMany({
     where: filter, orderBy: [{ criadoEm: 'desc' }, { id: 'desc' }], skip, take, select,
   });
-  const [total, totalAprovadas] = await Promise.all([
+  const [total, totalAprovadas] = paginaNomes
+    ? [paginaNomes.total, entregaKit ? paginaNomes.totalAprovadas : undefined]
+    : await Promise.all([
     prisma.pedido.count({ where }),
     entregaKit ? prisma.pedido.count({ where: { AND: [where, { status: 'APROVADO' }] } }) : Promise.resolve(undefined),
   ]);
   const offset = (pagina - 1) * limite;
   const aprovadasNaPagina = Math.max(0, Math.min(limite, (totalAprovadas ?? 0) - offset));
-  const pedidos = entregaKit ? (await Promise.all([
+  const pedidos = paginaNomes
+    ? (paginaNomes.ids.length ? await find({ AND: [where, { id: { in: paginaNomes.ids } }] }, 0, limite) : [])
+    : entregaKit ? (await Promise.all([
     aprovadasNaPagina ? find({ AND: [where, { status: 'APROVADO' }] }, offset, aprovadasNaPagina) : Promise.resolve([]),
     limite > aprovadasNaPagina ? find({ AND: [where, { status: { not: 'APROVADO' } }] }, Math.max(0, offset - (totalAprovadas ?? 0)), limite - aprovadasNaPagina) : Promise.resolve([]),
   ])).flat() : await find(where, offset, limite);
+  if (paginaNomes) {
+    const posicoes = new Map(paginaNomes.ids.map((id, indice) => [id, indice]));
+    pedidos.sort((a, b) => posicoes.get(a.id)! - posicoes.get(b.id)!);
+  }
   const recebedores = await recebedoresEntregas(prisma, pedidos);
   return {
     pagina, limite, total, totalPaginas: Math.ceil(total / limite), ...(entregaKit ? { totalAprovadas } : {}),

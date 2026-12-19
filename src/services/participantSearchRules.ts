@@ -1,15 +1,25 @@
 const normalize = (value: string) => value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 
 // Distância de edição com suporte à troca de duas letras vizinhas.
-function distance(a: string, b: string): number {
-  const matrix = Array.from({ length: a.length + 1 }, (_, i) => Array.from({ length: b.length + 1 }, (_, j) => i === 0 ? j : j === 0 ? i : 0));
+function withinDistance(a: string, b: string, tolerance: number): boolean {
+  if (Math.abs(a.length - b.length) > tolerance) return false;
+  if (!tolerance) return a === b;
+  const cutoff = tolerance + 1;
+  let previousPrevious = new Int32Array(b.length + 1).fill(cutoff);
+  let previous = new Int32Array(b.length + 1).fill(cutoff);
+  let current = new Int32Array(b.length + 1);
+  for (let j = 0; j <= Math.min(b.length, tolerance); j++) previous[j] = j;
   for (let i = 1; i <= a.length; i++) {
-    for (let j = 1; j <= b.length; j++) {
-      matrix[i][j] = Math.min(matrix[i - 1][j] + 1, matrix[i][j - 1] + 1, matrix[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
-      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) matrix[i][j] = Math.min(matrix[i][j], matrix[i - 2][j - 2] + 1);
+    current.fill(cutoff);
+    current[0] = i;
+    // Só calcula a faixa que ainda pode satisfazer a tolerância de uma ou duas letras.
+    for (let j = Math.max(1, i - tolerance); j <= Math.min(b.length, i + tolerance); j++) {
+      current[j] = Math.min(previous[j] + 1, current[j - 1] + 1, previous[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) current[j] = Math.min(current[j], previousPrevious[j - 2] + 1);
     }
+    [previousPrevious, previous, current] = [previous, current, previousPrevious];
   }
-  return matrix[a.length][b.length];
+  return previous[b.length] <= tolerance;
 }
 
 export function prepareApproximateName(value: string): (name: string) => boolean {
@@ -22,7 +32,7 @@ export function prepareApproximateName(value: string): (name: string) => boolean
     return terms.every(term => words.some(word => {
       if (word === term || (term.length >= 3 && word.includes(term))) return true;
       const tolerance = term.length >= 8 ? 2 : term.length >= 4 ? 1 : 0;
-      return Math.abs(term.length - word.length) <= tolerance && distance(term, word) <= tolerance;
+      return withinDistance(term, word, tolerance);
     }));
   };
 }

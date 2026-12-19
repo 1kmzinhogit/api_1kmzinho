@@ -89,6 +89,15 @@ enum Categoria {
   PCD
 }
 
+model ContadorCodigoPedido {
+  nomeEvento String @map("nome_evento")
+  lote       String
+  sequencial BigInt
+
+  @@id([nomeEvento, lote])
+  @@map("contadores_codigo_pedido")
+}
+
 model Pedido {
   id                String       @id @default(uuid())
   status            StatusPedido @default(PENDENTE)
@@ -133,6 +142,8 @@ model Pedido {
   @@unique([nomeEvento, lote, codigoPedido])
   @@unique([nomeEvento, numeroInscricao])
   @@index([status])
+  @@index([criadoEm(sort: Desc), id(sort: Desc)], map: "pedidos_busca_cursor_idx")
+  @@index([nomeEvento, criadoEm(sort: Desc), id(sort: Desc)], map: "pedidos_evento_busca_cursor_idx")
   @@map("pedidos")
 }
 

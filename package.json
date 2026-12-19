@@ -4,6 +4,8 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "test:consultas": "node --import tsx --test src/services/codigoPedidoService.test.ts src/services/participantSearchService.test.ts src/services/participantSearchRules.test.ts src/services/kitDelivery.test.ts src/services/capacityAvailability.test.ts",
+    "consultas:migrar": "prisma db execute --file prisma/migrations/20261219000000_contadores_codigo_pedido/migration.sql --schema prisma/schema.prisma",
     "test:banco": "node --import tsx --test src/config/db.test.ts",
     "pagamentos:precisao:migrar": "prisma db execute --file prisma/migrations/20261207000000_precisao_pagamentos/migration.sql --schema prisma/schema.prisma && npm run pagamentos:fila:migrar",
     "pagamentos:fila:migrar": "prisma db execute --file prisma/migrations/20261207000001_fila_conferencia/migration.sql --schema prisma/schema.prisma",

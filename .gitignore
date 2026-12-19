@@ -43,6 +43,9 @@ coverage
 
 *.txt
 
+!/prisma/migrations/20261219000000_contadores_codigo_pedido/
+!/prisma/migrations/20261219000000_contadores_codigo_pedido/migration.sql
+
 !/prisma/migrations/20261214000000_acessos_kits_evento/
 !/prisma/migrations/20261214000000_acessos_kits_evento/migration.sql
 
