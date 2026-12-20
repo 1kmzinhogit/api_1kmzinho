@@ -1024,7 +1024,7 @@ export async function verificarPagamentoPedido(idPedido: string) {
         const ordens = new MerchantOrder(mp);
         let offset = 0;
         while (true) {
-          const pagina = await ordens.search({ options: { preference_id: pedido.idPreferencia, limit: 100, offset } });
+          const pagina = await ordens.search({ options: { preference_id: pedido.idPreferencia, limit: 50, offset } });
           for (const ordem of pagina.elements ?? []) {
             if (ordem.preference_id !== pedido.idPreferencia || ordem.external_reference !== pedido.referenciaExterna) continue;
             for (const pagamento of ordem.payments ?? []) {

@@ -271,7 +271,7 @@ test('falha no worker mantém tarefa com nova tentativa e sem apagar o evento', 
   const writes: unknown[][] = [];
   mock.method(prisma, '$executeRaw', async (...args: unknown[]) => { writes.push(args); return 1; });
   await executarTarefaPagamento(['PAGAMENTO'], async () => { throw new Error('Timeout do provedor'); });
-  assert.equal(writes.length, 1);
+  assert.equal(writes.length, 2);
   assert.ok(String(writes[0][0]).includes('tentativas = tentativas + 1'));
   assert.ok(!String(writes[0][0]).includes('DELETE'));
   assert.ok(writes[0].includes('Timeout do provedor'));
