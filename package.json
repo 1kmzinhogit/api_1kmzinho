@@ -24,7 +24,7 @@
     "start:api": "node dist/server.js api",
     "start:worker": "node dist/server.js worker",
     "dev:worker": "tsx watch src/server.ts worker",
-    "test:runtime": "node --import tsx --test src/runtime.test.ts src/services/periodicTask.test.ts",
+    "test:runtime": "node --import tsx --test src/runtime.test.ts src/supervisor.test.ts src/services/periodicTask.test.ts",
     "test:runtime:docker": "node --test scripts/runtime-docker.test.mjs",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",
