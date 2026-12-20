@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { test, mock } from 'node:test';
 import { randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -31,6 +31,13 @@ test('concorrência com PostgreSQL real isolado', { skip: !databaseUrl, timeout:
   process.env.ADMIN_AUTH_ENABLED = 'true';
   const prisma = new PrismaClient({ datasourceUrl: url.toString(), transactionOptions: { maxWait: 20_000 } });
   global.prismaGlobal = prisma;
+  const { Payment, Preference } = await import('mercadopago');
+  mock.method(Payment.prototype, 'get', async ({ id }: { id: string }) => {
+    const pedido = await prisma.pedido.findUniqueOrThrow({ where: { idPagamento: String(id) } });
+    return { id: Number(id), status: 'approved', external_reference: pedido.referenciaExterna!, transaction_amount: pedido.total, currency_id: 'BRL', collector_id: 456 };
+  });
+  mock.method(Preference.prototype, 'get', async () => ({ collector_id: 456 }));
+  t.after(() => mock.restoreAll());
   let server: import('node:http').Server | undefined;
 
   try {
@@ -80,14 +87,18 @@ test('concorrência com PostgreSQL real isolado', { skip: !databaseUrl, timeout:
       return { status: response.status, body: await response.json() };
     };
     let registration = 0;
-    const fixture = (): Prisma.PedidoCreateManyInput => ({
-      id: randomUUID(), status: 'APROVADO', cpf: '11144477735', contato: '00000000000',
-      email: 'antigo@example.invalid', nomeEvento: schema, lote: 'Kit local',
-      valorIngresso: 80, total: 85, nomeNaCamisa: 'TESTE', dataNascimento: '1995-01-01',
-      corCamisa: 'Azul', nomePessoa: 'Participante local', numeroCamisa: 'M',
-      codigoPedido: randomUUID(), numeroInscricao: ++registration,
-      atualizadoEm: new Date(Date.now() - 60_000),
-    });
+    const fixture = (): Prisma.PedidoCreateManyInput => {
+      const id = randomUUID();
+      return {
+        id, referenciaExterna: id, idPreferencia: 'preferencia-local', idPagamento: String(100000 + registration + 1),
+        status: 'APROVADO', cpf: '11144477735', contato: '00000000000',
+        email: 'antigo@example.invalid', nomeEvento: schema, lote: 'Kit local',
+        valorIngresso: 80, total: 85, nomeNaCamisa: 'TESTE', dataNascimento: '1995-01-01',
+        corCamisa: 'Azul', nomePessoa: 'Participante local', numeroCamisa: 'M',
+        codigoPedido: randomUUID(), numeroInscricao: ++registration,
+        atualizadoEm: new Date(Date.now() - 60_000),
+      };
+    };
     const createOrder = () => prisma.pedido.create({ data: fixture() });
     const assertSingleWinner = (responses: { status: number }[]) => {
       assert.equal(responses.filter(result => result.status === 200).length, 1);

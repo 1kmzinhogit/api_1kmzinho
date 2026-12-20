@@ -4,6 +4,7 @@ import { confirmarEntregaTesteKit, participanteTesteKit } from './kitDeliveryTes
 import type { OperadorKit } from './kitOperatorService.js';
 import { registrarAprovacaoKit } from './kitDeliveryAudit.js';
 import { validarRecebedorTerceiro } from './kitRecipientRules.js';
+import { conferirPagamentoParaEntrega } from './paymentDeliveryService.js';
 export { EntregaKitError, validarIdPedidoKit } from './kitDeliveryRules.js';
 
 export async function confirmarEntregaKit(id: string, esperadoAtualizadoEm?: unknown, operador?: OperadorKit | null, terceiro?: unknown) {
@@ -13,6 +14,7 @@ export async function confirmarEntregaKit(id: string, esperadoAtualizadoEm?: unk
     throw new EntregaKitError('Versão do pedido inválida. Atualize a consulta.', 400);
   }
   if (participanteTesteKit(id)) return confirmarEntregaTesteKit(id, esperadoAtualizadoEm, operador, recebedorTerceiro);
+  await conferirPagamentoParaEntrega(id);
   return prisma.$transaction(async tx => {
     const kitEntregueEm = new Date();
     // A condição é conferida pelo banco na mesma escrita, inclusive entre dois atendentes.
