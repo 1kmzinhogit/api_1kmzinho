@@ -46,6 +46,7 @@ const local = {
   FRONTEND_URL: 'http://panel:4173', ADMIN_FRONTEND_URL: 'http://panel:4173', API_PUBLIC_URL: 'http://app:3000',
   EMAIL_USER: 'organizador@example.invalid', EMAIL_PASSWORD: 'test-only', EMAIL_DESTINO: 'organizador@example.invalid',
   RELATORIO_LOTES_INTERVAL_MS: '0', WORKER_METRICS_INTERVAL_MS: '5000', PORT: '3000', PROCESS_ROLE: 'all',
+  PAYMENT_RECHECK_INTERVAL_MS: '5000', PAYMENT_RECHECK_SCAN_INTERVAL_MS: '1000', PAYMENT_CHECK_CONCURRENCY: '2',
 };
 try {
   docker(['network', 'create', '--internal', '--label', `api1km.payment-flow=${prefix}`, network]); networkCreated = true;
@@ -90,6 +91,8 @@ try {
     apiRevision: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim(),
     appImage: docker(['image', 'inspect', '--format', '{{.Id}}', 'api-1km-flow:app']),
     browserExitCode: code, networkInternal: true, syntheticCredentials: true,
+    testRecheckIntervalMs: Number(local.PAYMENT_RECHECK_INTERVAL_MS),
+    testScanIntervalMs: Number(local.PAYMENT_RECHECK_SCAN_INTERVAL_MS),
   }, null, 2));
   console.log(JSON.stringify({ artifacts, browserExitCode: code }));
   process.exitCode = code;

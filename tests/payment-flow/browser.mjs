@@ -91,6 +91,7 @@ try {
     const backendLatency = Date.now() - start;
     await card.getByText('PRONTO PARA ENTREGA', { exact: true }).waitFor({ timeout: 20000 });
     const latency = Date.now() - start;
+    assert.ok(latency < 8000, `O painel demorou ${latency} ms para refletir a aprovação.`);
     const before = await waitStatus(s, 'APROVADO');
     assert.ok(before.order.numero_inscricao);
     assert.equal(before.order.numero_inscricao, approvedState.order.numero_inscricao);
@@ -227,40 +228,53 @@ try {
     await waitStatus(s, 'CANCELADO');
     await until(async () => !(await state(s)).jobs.length);
     await fixture(`/scenarios/${s.slug}/payment`, { status: 'approved', newAttempt: true });
-    await sleep(5500);
-    const before = await state(s);
-    if (before.order.status === 'APROVADO') return { note: 'Recuperação automática observada.' };
-    assert.equal(before.order.status, 'CANCELADO');
-    assert.equal(before.jobs.length, 0);
-    await search(s); await photo('10-cancelado-sem-webhook-antes-da-conferencia');
-    const manual = await api(`/admin/pedidos/${s.id}/verificar-pagamento`, 'POST', {});
-    assert.equal(manual.status, 200, JSON.stringify(manual));
-    await waitStatus(s, 'APROVADO');
-    report.findings.push({ code: 'CANCELADO_FORA_VARREDURA', severity: 'alta',
-      detail: 'Pedido cancelado sem tarefa restante não entra nas varreduras periódicas. Uma tentativa posterior aprovada sem webhook exige conferência manual para ser descoberta.' });
-    await search(s); await photo('11-cancelado-recuperado-manualmente');
-    return { limitation: true, manualRecovery: true };
+    const start = Date.now();
+    await waitStatus(s, 'APROVADO', 20000);
+    const card = await search(s);
+    await card.getByText('PRONTO PARA ENTREGA', { exact: true }).waitFor();
+    await photo('10-cancelado-recuperado-automaticamente');
+    return { automaticRecoveryMs: Date.now() - start, testRecheckIntervalMs: 5000 };
   });
 
-  await scenario('Reembolso externo sem webhook e conferência histórica de 24 horas', async () => {
+  await scenario('Reembolso externo sem webhook é recuperado sem aguardar 24 horas', async () => {
     const s = await approved('reembolso-sem-evento', 'Pessoa Teste Reembolso Sem Evento');
     await until(async () => !(await state(s)).jobs.length);
     await fixture(`/scenarios/${s.slug}/payment`, { status: 'refunded' });
-    await sleep(5500);
-    const before = await state(s);
-    if (before.order.status === 'CANCELADO') return { note: 'Estorno descoberto automaticamente no intervalo observado.' };
-    assert.equal(before.order.status, 'APROVADO');
-    const card = await search(s);
-    await card.getByText('PRONTO PARA ENTREGA', { exact: true }).waitFor();
-    await photo('12-reembolso-sem-webhook-ainda-aprovado');
-    await fixture(`/scenarios/${s.slug}/age-verification`, {});
     const start = Date.now();
-    await waitStatus(s, 'CANCELADO', 75000);
-    await card.getByText(/Reembolso confirmado em/).waitFor({ timeout: 15000 });
-    await photo('13-reembolso-recuperado-pelo-historico');
-    report.findings.push({ code: 'REEMBOLSO_SEM_WEBHOOK_JANELA_24H', severity: 'alta',
-      detail: 'Uma aprovação recentemente conferida não entra novamente no histórico por 24 horas. Sem webhook de estorno, o painel pode manter entrega habilitada até conferência manual ou histórica. A recuperação histórica funcionou após simular 25 horas na data de verificação do banco descartável.' });
-    return { limitation: true, historyRecoveryAfterSimulatedAgeMs: Date.now() - start };
+    await waitStatus(s, 'CANCELADO', 20000);
+    const card = await search(s);
+    await card.getByText(/Reembolso confirmado em/).waitFor();
+    assert.equal(await card.getByRole('button', { name: 'Aprovar entrega', exact: true }).count(), 0);
+    await photo('11-reembolso-sem-webhook-recuperado');
+    return { automaticRecoveryMs: Date.now() - start, testRecheckIntervalMs: 5000 };
+  });
+
+  await scenario('Estorno imediatamente antes da baixa é conferido e bloqueia kit mesmo com banco ainda aprovado', async () => {
+    const s = await approved('guarda-financeira', 'Pessoa Teste Guarda Financeira');
+    const current = await state(s);
+    await fixture(`/scenarios/${s.slug}/payment`, { status: 'refunded' });
+    assert.equal((await state(s)).order.status, 'APROVADO', 'Fixture exige janela anterior à reconciliação.');
+    const delivery = await api(`/admin/pedidos/${s.id}/kit`, 'PATCH', { esperadoAtualizadoEm: current.order.atualizado_em });
+    assert.equal(delivery.status, 409, JSON.stringify(delivery));
+    const stored = await state(s);
+    assert.equal(stored.order.status, 'CANCELADO');
+    assert.equal(stored.order.kit_entregue_em, null);
+    assert.equal(stored.audits, 0);
+    const card = await search(s);
+    await card.getByText(/Reembolso confirmado em/).waitFor();
+    await photo('12-guarda-financeira-bloqueia-estorno');
+  });
+
+  await scenario('Indisponibilidade do provedor bloqueia baixa sem registrar entrega', async () => {
+    const s = await approved('provedor-indisponivel', 'Pessoa Teste Provedor Indisponivel');
+    await fixture(`/scenarios/${s.slug}/payment`, { status: 'approved', unavailable: true });
+    const current = await state(s);
+    const delivery = await api(`/admin/pedidos/${s.id}/kit`, 'PATCH', { esperadoAtualizadoEm: current.order.atualizado_em });
+    assert.equal(delivery.status, 503, JSON.stringify(delivery));
+    const stored = await state(s);
+    assert.equal(stored.order.kit_entregue_em, null);
+    assert.equal(stored.audits, 0);
+    await fixture(`/scenarios/${s.slug}/payment`, { status: 'approved', unavailable: false });
   });
 } catch (error) {
   report.scenarios.push({ name: 'Inicialização/login', status: 'FALHOU', error: error.message });

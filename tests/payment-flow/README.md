@@ -39,8 +39,12 @@ Os recursos de teste são identificados por label e removidos após a execução
 5. Solicitação pública de reembolso: estorno fictício, persistência de solicitação processada, indicação de data/hora, kit bloqueado e conferência das telas Pedidos/Reembolsos.
 6. Entrega efetiva pela interface: baixa, auditoria, repetição bloqueada e estorno pela API bloqueado após retirada. Um estorno externo posterior é refletido sem apagar o histórico da entrega.
 7. Vinte requests de entrega concorrentes: exatamente um aceito, dezenove conflitos e uma auditoria.
-8. Nova tentativa aprovada sem webhook após cancelamento: verifica ausência de tarefa/recuperação e comprova recuperação manual quando necessário.
-9. Estorno externo sem webhook: verifica estado desatualizado e recuperação histórica após simular 25 horas na data da última verificação do banco descartável. A simulação não altera o relógio ou dados de produção.
+8. Nova tentativa aprovada sem webhook após cancelamento: exige recuperação automática, sem conferência manual.
+9. Estorno externo sem webhook: exige recuperação automática sem alterar idade dos registros.
+10. Estorno imediatamente antes da baixa, com banco ainda aprovado: a conferência síncrona bloqueia a entrega e atualiza o estado.
+11. Indisponibilidade do provedor: HTTP 503 sem baixa ou auditoria de entrega.
+
+Para validar a elegibilidade e a varredura sem aguardar minutos, o ambiente descartável usa `PAYMENT_RECHECK_INTERVAL_MS=5000` e `PAYMENT_RECHECK_SCAN_INTERVAL_MS=1000`. `environment.json` registra esses valores. Os padrões de produção são cinco minutos e dez segundos, cobertos por testes unitários; os tempos de recuperação do Docker não devem ser divulgados como prazo de produção.
 
 `report.json` contém resultados e limitações; `environment.json` registra revisão da API e imagem; os PNGs registram a interface; `comprovante-teste.pdf` contém somente dados fictícios. Logs dos containers são salvos antes da limpeza.
 

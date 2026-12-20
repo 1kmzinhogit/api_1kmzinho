@@ -20,6 +20,7 @@ global.prismaGlobal = {
 } as unknown as import('@prisma/client').PrismaClient;
 
 const { prisma } = await import('../config/db.js');
+const { Payment, Preference } = await import('mercadopago');
 const { app } = await import('../app.js');
 const { criarCookieSessaoAdmin } = await import('./adminAuthService.js');
 const { gerarComprovantePedidoCliente } = await import('./paymentService.js');
@@ -32,6 +33,7 @@ const order = {
   numeroInscricao: 42, codigoPedido: 'KIT42', nomePessoa: 'Pessoa Teste', nomeEvento: 'Corrida Local',
   lote: 'Kit completo', distancia: '5KM', categoria: 'MASCULINO', valorIngresso: 90,
   descontoCupom: 10, codigoCupom: 'TESTE10', total: 85, criadoEm: new Date('2026-11-01T12:00:00Z'),
+  idPagamento: '123', idPreferencia: 'preferencia-teste', referenciaExterna: id,
 };
 const headers = () => ({ Cookie: criarCookieSessaoAdmin().cookie.split(';')[0]!, 'Content-Type': 'application/json' });
 const deliver = () => fetch(`${origin}/admin/pedidos/${id}/kit`, { method: 'PATCH', headers: headers(), body: '{}' });
@@ -41,6 +43,9 @@ before(async () => {
   origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });
 beforeEach(() => {
+  mock.method(prisma.pedido, 'findUnique', async () => ({ ...order }));
+  mock.method(Payment.prototype, 'get', async () => ({ id: 123, external_reference: id, status: 'approved', transaction_amount: 85, currency_id: 'BRL', collector_id: 456 }));
+  mock.method(Preference.prototype, 'get', async () => ({ collector_id: 456 }));
   mock.method(prisma, '$queryRaw', async () => []);
   mock.method(prisma, '$executeRaw', async () => 1);
   mock.method(prisma.entregaKitTeste, 'findMany', async () => []);
@@ -53,6 +58,13 @@ beforeEach(() => {
 });
 afterEach(() => mock.restoreAll());
 after(async () => { await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve())); });
+
+test('health identifica a versão com conferência financeira obrigatória na entrega', async () => {
+  const response = await fetch(origin + '/health');
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('x-payment-delivery-check'), 'required');
+  assert.deepEqual(await response.json(), { ok: true });
+});
 
 test('consulta, baixa e comprovante exigem sessão administrativa', async () => {
   for (const [method, path] of [

@@ -59,6 +59,7 @@ const server = http.createServer(async (req, res) => {
         const current = input.newAttempt ? payment(scenario) : payments.get(String(input.id ?? scenario.paymentId));
         current.status = input.status;
         current.status_detail = input.status === 'cancelled' ? 'expired' : input.status;
+        if (typeof input.unavailable === 'boolean') current.unavailable = input.unavailable;
         if (input.status === 'approved') current.date_approved ??= new Date().toISOString();
         if (input.status === 'refunded') {
           current.transaction_amount_refunded = 85;
@@ -74,6 +75,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (parts[0] === 'payments' && parts[1]) {
       calls.paymentReads++;
+      if (payments.get(parts[1])?.unavailable) return send({ status: 503, message: 'Provedor fictício temporariamente indisponível.' }, 503);
       return payments.has(parts[1]) ? send(payments.get(parts[1])) : send({ status: 404, message: 'Not found' }, 404);
     }
     if (url.pathname === '/payments-search') {
