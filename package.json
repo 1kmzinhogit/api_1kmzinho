@@ -26,6 +26,7 @@
     "dev:worker": "tsx watch src/server.ts worker",
     "test:runtime": "node --import tsx --test src/runtime.test.ts src/supervisor.test.ts src/services/periodicTask.test.ts",
     "test:runtime:docker": "node --test scripts/runtime-docker.test.mjs",
+    "test:fluxo:docker": "node scripts/payment-flow-docker.mjs",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",
     "prisma:studio": "prisma studio"

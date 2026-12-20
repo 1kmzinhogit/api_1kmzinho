@@ -1,0 +1,6 @@
+{
+  "name": "payment-flow-isolated-tests",
+  "private": true,
+  "type": "module",
+  "dependencies": { "playwright": "1.58.2" }
+}
