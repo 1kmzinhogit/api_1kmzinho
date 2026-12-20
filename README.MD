@@ -133,6 +133,8 @@ Essa fila é local ao processo. Em produção, mantenha uma única instância da
 
 ## Docker e Render
 
+API e worker podem executar em processos separados. Modos, métricas, testes Docker e implantação gradual: [API_WORKER.md](./API_WORKER.md).
+
 Subir ou rebuildar localmente:
 
 ```bash
@@ -154,10 +156,12 @@ docker compose down
 No Render, este projeto usa Docker. O `Dockerfile` aplica migrations antes de iniciar:
 
 ```dockerfile
-CMD ["sh", "-c", "npx prisma migrate deploy && npm start"]
+CMD ["sh", "-c", "npx prisma migrate deploy && exec node dist/server.js"]
 ```
 
 Portanto, apos o deploy, migrations pendentes sao aplicadas automaticamente antes da API subir.
+
+No Compose, `migracoes` faz essa etapa antes de iniciar `api_corrida` e `worker`. No Render, preserve `all` até confirmar o worker e então configure `PROCESS_ROLE=api` na API.
 
 ## Checkout Seguro
 

@@ -1,20 +1,14 @@
 import { prisma } from '../config/db.js';
 import { enfileirarPagamento, executarTarefaPagamento } from './paymentQueue.js';
 import { processarWebhookPagamento, reconciliarPedidoPendente, processarComprovanteConfirmado, verificarPagamentoPedido } from './paymentService.js';
+import { iniciarTarefaPeriodica } from './periodicTask.js';
 
 export function iniciarSincronizacaoPagamentos() {
+  const tarefas: Array<() => Promise<void>> = [];
   // Cada caminho tem limite próprio: SMTP e buscas de pendências não bloqueiam webhooks.
   function repetir(operacao: () => Promise<unknown>, intervalo: number) {
-    let executando = false;
-    const executar = async () => {
-      if (executando) return;
-      executando = true;
-      try { await operacao(); }
-      catch (error) { console.error('Erro no sincronizador de pagamentos:', error); }
-      finally { executando = false; }
-    };
-    void executar();
-    setInterval(() => void executar(), intervalo).unref();
+    tarefas.push(iniciarTarefaPeriodica(operacao, intervalo,
+      error => console.error('Erro no sincronizador de pagamentos:', error)));
   }
   repetir(() => executarTarefaPagamento(['PAGAMENTO'], job => processarWebhookPagamento(job.recurso).then(() => {})), 1000);
   repetir(() => executarTarefaPagamento(['RECONCILIAR'], job => reconciliarPedidoPendente(job.recurso)), 1000);
@@ -49,4 +43,5 @@ export function iniciarSincronizacaoPagamentos() {
     for (const pedido of pedidos) await enfileirarPagamento('CONFERIR', pedido.id);
     cursorHistorico = pedidos.length === 10 ? pedidos.at(-1)!.id : undefined;
   }, 60_000);
+  return async () => { await Promise.all(tarefas.map(parar => parar())); };
 }
