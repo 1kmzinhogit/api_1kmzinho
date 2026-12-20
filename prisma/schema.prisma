@@ -68,6 +68,7 @@ model FilaPagamento {
   bloqueadoAte  DateTime? @map("bloqueado_ate") @db.Timestamptz()
   token         String?
   ultimoErro    String?  @map("ultimo_erro")
+  suspensoEm    DateTime? @map("suspenso_em") @db.Timestamptz()
   criadoEm      DateTime @default(now()) @map("criado_em") @db.Timestamptz()
 
   @@index([tipo, disponivelEm], map: "fila_pagamentos_disponivel_idx")
