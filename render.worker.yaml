@@ -1,0 +1,39 @@
+# Blueprint somente do novo worker. Não modifica o serviço HTTP existente.
+# Criar este serviço implica cobrança do plano selecionado.
+services:
+  - type: worker
+    name: api-1km-worker
+    runtime: docker
+    repo: https://github.com/1kmzinhogit/api_1kmzinho
+    branch: main
+    plan: 0.5c-512mb
+    numInstances: 1
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    dockerCommand: node dist/server.js worker
+    maxShutdownDelaySeconds: 30
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PROCESS_ROLE
+        value: worker
+      - key: SHUTDOWN_TIMEOUT_MS
+        value: "25000"
+      - key: WORKER_METRICS_INTERVAL_MS
+        value: "60000"
+      - key: PORT
+        value: "10000"
+      - key: DATABASE_URL
+        sync: false
+      - key: DIRECT_URL
+        sync: false
+      - key: MP_ACCESS_TOKEN
+        sync: false
+      - key: FRONTEND_URL
+        sync: false
+      - key: EMAIL_USER
+        sync: false
+      - key: EMAIL_PASSWORD
+        sync: false
+      - key: EMAIL_DESTINO
+        sync: false

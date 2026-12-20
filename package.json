@@ -21,6 +21,11 @@
     "test": "node --import tsx --test src/services/checkoutRules.test.ts src/services/checkoutQueue.test.ts src/services/customerAccessRules.test.ts src/services/refundRules.test.ts src/services/refundProtection.test.ts src/services/sharedCapacityRules.test.ts src/services/couponRules.test.ts src/services/cupomAdminService.test.ts src/services/balancoMensalRules.test.ts src/services/vendasAprovadasSql.test.ts src/services/evolucaoVendasRules.test.ts src/services/adminPedidoRules.test.ts src/services/reportTeamOrdering.test.ts",
     "test:evolucao": "node --import tsx --test src/services/evolucaoVendasRules.test.ts",
     "start": "node dist/server.js",
+    "start:api": "node dist/server.js api",
+    "start:worker": "node dist/server.js worker",
+    "dev:worker": "tsx watch src/server.ts worker",
+    "test:runtime": "node --import tsx --test src/runtime.test.ts src/services/periodicTask.test.ts",
+    "test:runtime:docker": "node --test scripts/runtime-docker.test.mjs",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",
     "prisma:studio": "prisma studio"

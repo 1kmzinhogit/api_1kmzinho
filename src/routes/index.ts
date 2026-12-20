@@ -45,6 +45,7 @@ import { resumoEntregasKits } from '../services/kitDeliverySummary.js';
 const router = Router();
 
 router.get("/health", (_req, res) => {
+  res.setHeader('X-Process-Role', res.app.locals.processRole ?? 'all');
   return res.status(200).json({ ok: true });
 });
 
