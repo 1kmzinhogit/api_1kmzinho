@@ -2,6 +2,9 @@ import { MerchantOrder, Payment, PaymentRefund, Preference } from "mercadopago";
 import { Prisma, type Pedido } from "@prisma/client";
 import { v4 as uuid } from "uuid";
 import { mp } from "../config/mercadoPago.js";
+import { monitoramento, monitorarClienteMp } from './operationalMonitoring.js';
+import { deveConferirHistorico } from './paymentHistoryRules.js';
+import { configuracaoConferenciaPagamento } from './paymentRecheckRules.js';
 import { config } from "../config/env.js";
 import { prisma } from "../config/db.js";
 import { type CheckoutInput, type CategoriaPedido } from "../models/Pedidos.js";
@@ -227,7 +230,7 @@ export async function criarPedido(payload: CheckoutInput) {
     )
   );
 
-  const preference = new Preference(mp);
+  const preference = monitorarClienteMp(new Preference(mp), 'Preference');
   const preferenceBody = {
     items: itensMercadoPago,
     external_reference: pedido.id,
@@ -768,7 +771,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 export async function processarWebhookPagamento(idPagamentoMp: string) {
-  const clientePagamento = new Payment(mp);
+  const clientePagamento = monitorarClienteMp(new Payment(mp), 'Payment');
   const pagamentoMp = await clientePagamento.get({ id: idPagamentoMp });
   return sincronizarPagamentoMp(pagamentoMp);
 }
@@ -793,7 +796,7 @@ async function sincronizarPagamentoMp(pagamentoMp: Awaited<ReturnType<Payment['g
   const statusMapeado = mapearStatus(status ?? "pending");
 
   if (!pedido.idPreferencia) throw new Error('Pedido sem preferência de pagamento.');
-  const preferencia = await new Preference(mp).get({ preferenceId: pedido.idPreferencia });
+  const preferencia = await monitorarClienteMp(new Preference(mp), 'Preference').get({ preferenceId: pedido.idPreferencia });
   validarPagamentoRecebido(pedido, pagamentoMp, preferencia.collector_id);
 
   const pedidoSincronizado = await registrarPagamento({
@@ -970,6 +973,11 @@ async function registrarPagamento(params: {
 export async function reconciliarPedidoPendente(idPedido: string) {
   const pedido = await prisma.pedido.findUnique({ where: { id: idPedido } });
   if (!pedido || !pedido.referenciaExterna || !pedido.idPreferencia) return;
+  // Uma tarefa persistida antes da aprovação não deve continuar consultando o provedor.
+  if (pedido.status !== 'PENDENTE') {
+    monitoramento.registrar('fila_ignorada|RECONCILIAR|pedido_finalizado', 0);
+    return;
+  }
   const resultado = await verificarPagamentoPedido(idPedido);
   const atual = await prisma.pedido.findUnique({ where: { id: idPedido }, select: { status: true } });
   if (atual?.status === 'PENDENTE') {
@@ -979,12 +987,25 @@ export async function reconciliarPedidoPendente(idPedido: string) {
   }
 }
 
+export async function conferirPagamentoHistorico(idPedido: string) {
+  const pedido = await prisma.pedido.findUnique({ where: { id: idPedido }, select: {
+    status: true, criadoEm: true, idPagamento: true, idPreferencia: true, referenciaExterna: true,
+    pagamentoVerificadoEm: true, resultadoVerificacaoPagamento: true,
+  } });
+  // Revalidar na execução: um webhook pode ter atualizado o pedido depois do enfileiramento.
+  if (!pedido || !deveConferirHistorico(pedido, Date.now(), configuracaoConferenciaPagamento().intervaloConferenciaMs)) {
+    monitoramento.registrar('fila_ignorada|CONFERIR|conferencia_desnecessaria', 0);
+    return;
+  }
+  await verificarPagamentoPedido(idPedido);
+}
+
 export async function verificarPagamentoPedido(idPedido: string) {
   const pedido = await prisma.pedido.findUnique({ where: { id: idPedido }, include: { pagamentos: { select: { idPagamentoMp: true, status: true }, orderBy: { criadoEm: 'desc' } } } });
   if (!pedido) throw new Error('Pedido não encontrado.');
   try {
     if (!pedido.referenciaExterna || !pedido.idPreferencia) throw new Error('Pedido sem referência ou preferência de pagamento.');
-    const cliente = new Payment(mp);
+    const cliente = monitorarClienteMp(new Payment(mp), 'Payment');
     const candidatos: Array<{ id?: string | number; status?: string; external_reference?: string }> = [];
     let pagamentoDireto: Awaited<ReturnType<Payment['get']>> | undefined;
     const idConhecido = pedido.idPagamento ?? pedido.pagamentos?.find(p => p.status === 'APROVADO')?.idPagamentoMp ?? pedido.pagamentos?.[0]?.idPagamentoMp;
@@ -1021,7 +1042,7 @@ export async function verificarPagamentoPedido(idPedido: string) {
         if (!pagina.length || offset >= (busca.paging?.total ?? offset)) break;
       }
       if (!candidatos.length) {
-        const ordens = new MerchantOrder(mp);
+        const ordens = monitorarClienteMp(new MerchantOrder(mp), 'MerchantOrder');
         let offset = 0;
         while (true) {
           const pagina = await ordens.search({ options: { preference_id: pedido.idPreferencia, limit: 50, offset } });
@@ -1491,7 +1512,7 @@ export async function reembolsarPedido(params: {
       }
     }
 
-    const clienteReembolso = new PaymentRefund(mp);
+    const clienteReembolso = monitorarClienteMp(new PaymentRefund(mp), 'PaymentRefund');
     const reembolso = await clienteReembolso.create({
       payment_id: idPagamentoMp,
       body: params.amount ? { amount: params.amount } : undefined,
@@ -1556,7 +1577,7 @@ export async function cancelarPagamentoPendente(params: {
     throw new Error("Pedido não possui pagamento pendente para cancelamento.");
   }
 
-  const clientePagamento = new Payment(mp);
+  const clientePagamento = monitorarClienteMp(new Payment(mp), 'Payment');
   const pagamentoMp = await clientePagamento.get({ id: idPagamentoMp });
   const statusMp = pagamentoMp.status ?? "";
 

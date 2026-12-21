@@ -82,7 +82,7 @@ test('API e worker em containers isolados: processamento, reinícios e shutdown'
       docker('start', worker);
       await ate(() => quantidade(chave('somente-api')) === 0);
       assert.equal(docker('exec', worker, 'node', '-e', "fetch('http://127.0.0.1:3000/health').then(()=>process.exit(1)).catch(()=>console.log('sem-http'))"), 'sem-http');
-      await ate(() => docker('logs', worker).includes('Métricas da fila de pagamentos:'));
+      await ate(() => docker('logs', worker).includes('fila_pagamentos_resumo'));
       assert.equal(estado(worker).Running, true);
       assert.equal(saude(), 'true');
     });
@@ -161,7 +161,7 @@ test('API e worker em containers isolados: processamento, reinícios e shutdown'
       const pids = [...logs.matchAll(/Subprocesso iniciado; papel=(api|worker); pid=(\d+)/g)];
       assert.equal(pids.length, 2);
       assert.notEqual(pids[0][2], pids[1][2]);
-      assert.ok(logs.includes('Métricas da fila de pagamentos:'));
+      assert.ok(logs.includes('fila_pagamentos_resumo'));
       assert.equal(estado(compartilhado).OOMKilled, false);
       console.info('Memória em repouso no cenário de teste:', docker('stats', '--no-stream', '--format', '{{.MemUsage}}', compartilhado));
     });

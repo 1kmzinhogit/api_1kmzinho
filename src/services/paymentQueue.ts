@@ -3,6 +3,7 @@ import type { Prisma } from '@prisma/client';
 import { prisma } from '../config/db.js';
 import { atrasoNovaTentativa } from './paymentSyncRules.js';
 import { descreverErroPagamento, MAX_TENTATIVAS_PAGAMENTO } from './paymentQueueRules.js';
+import { comOrigemMonitorada, monitoramento } from './operationalMonitoring.js';
 
 export type TipoTarefaPagamento = 'PAGAMENTO' | 'RECONCILIAR' | 'COMPROVANTE' | 'CONFERIR';
 type Client = Pick<Prisma.TransactionClient, '$executeRaw'>;
@@ -34,9 +35,12 @@ export async function executarTarefaPagamento(tipos: TipoTarefaPagamento[], proc
     RETURNING *`;
   const job = jobs[0];
   if (!job) return false;
+  const inicio = performance.now();
+  let resultadoMonitoramento = 'concluida';
   try {
-    const resultado = await processar(job);
+    const resultado = await comOrigemMonitorada(job.tipo, () => processar(job));
     if (resultado) {
+      resultadoMonitoramento = 'reagendada';
       const atraso = resultado.repetirEmSegundos;
       if (!Number.isFinite(atraso) || atraso <= 0) throw new Error('Intervalo de reconciliação inválido.');
       // Aguardar pagamento é operação normal: não acumula falhas técnicas.
@@ -49,9 +53,11 @@ export async function executarTarefaPagamento(tipos: TipoTarefaPagamento[], proc
     // Outro webhook pode ter chegado enquanto o recurso era consultado.
     await prisma.$executeRaw`UPDATE fila_pagamentos SET token = NULL, bloqueado_ate = NULL WHERE chave = ${job.chave} AND token = ${token}`;
   } catch (error) {
+    resultadoMonitoramento = 'falha';
     const mensagem = descreverErroPagamento(error);
     const atraso = atrasoNovaTentativa(job.tentativas);
     const suspender = job.tentativas + 1 >= MAX_TENTATIVAS_PAGAMENTO;
+    if (suspender) resultadoMonitoramento = 'suspensa';
     const atualizadas = await prisma.$executeRaw`UPDATE fila_pagamentos SET token = NULL, bloqueado_ate = NULL, tentativas = tentativas + 1,
       suspenso_em = CASE WHEN ${suspender} THEN NOW() ELSE NULL END,
       ultimo_erro = ${mensagem.slice(0, 500)}, disponivel_em = NOW() + ${atraso} * INTERVAL '1 second'
@@ -63,6 +69,9 @@ export async function executarTarefaPagamento(tipos: TipoTarefaPagamento[], proc
         : job.tentativas >= 2 ? 'ALERTA: falhas repetidas na fila de pagamentos:' : 'Falha na fila de pagamentos:',
       { chave: job.chave, tentativa: job.tentativas + 1, suspensa: suspender, erro: mensagem });
     }
+  } finally {
+    monitoramento.registrar(`fila|${job.tipo}|${resultadoMonitoramento}`, performance.now() - inicio,
+      resultadoMonitoramento === 'falha' || resultadoMonitoramento === 'suspensa');
   }
   return true;
 }

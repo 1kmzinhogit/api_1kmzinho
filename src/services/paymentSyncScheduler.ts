@@ -1,11 +1,12 @@
 import { prisma } from '../config/db.js';
 import { enfileirarPagamento, executarTarefaPagamento } from './paymentQueue.js';
-import { processarWebhookPagamento, reconciliarPedidoPendente, processarComprovanteConfirmado, verificarPagamentoPedido } from './paymentService.js';
+import { processarWebhookPagamento, reconciliarPedidoPendente, processarComprovanteConfirmado, conferirPagamentoHistorico } from './paymentService.js';
 import { iniciarTarefaPeriodica } from './periodicTask.js';
 import { configuracaoConferenciaPagamento, filtroConferenciaPagamentos } from './paymentRecheckRules.js';
 
 export function iniciarSincronizacaoPagamentos() {
   const conferencia = configuracaoConferenciaPagamento();
+  console.info('Configuração de conferência de pagamentos:', JSON.stringify({ ...conferencia, intervaloAprovadosMs: 86400000 }));
   const tarefas: Array<() => Promise<void>> = [];
   // Cada caminho tem limite próprio: SMTP e buscas de pendências não bloqueiam webhooks.
   function repetir(operacao: () => Promise<unknown>, intervalo: number) {
@@ -16,7 +17,7 @@ export function iniciarSincronizacaoPagamentos() {
   repetir(() => executarTarefaPagamento(['RECONCILIAR'], job => reconciliarPedidoPendente(job.recurso)), 1000);
   repetir(() => executarTarefaPagamento(['COMPROVANTE'], job => processarComprovanteConfirmado(job.recurso)), 2000);
   repetir(() => Promise.all(Array.from({ length: conferencia.concorrencia }, () =>
-    executarTarefaPagamento(['CONFERIR'], job => verificarPagamentoPedido(job.recurso).then(() => {})))), 1000);
+    executarTarefaPagamento(['CONFERIR'], job => conferirPagamentoHistorico(job.recurso)))), conferencia.intervaloConsumoMs);
 
   let cursor: string | undefined;
   repetir(async () => {
@@ -34,11 +35,11 @@ export function iniciarSincronizacaoPagamentos() {
   repetir(async () => {
     const pedidos = await prisma.pedido.findMany({
       where: filtroConferenciaPagamentos(new Date(), conferencia.intervaloConferenciaMs),
-      orderBy: { id: 'asc' }, take: 20, ...(cursorHistorico ? { cursor: { id: cursorHistorico }, skip: 1 } : {}),
+      orderBy: { id: 'asc' }, take: 10, ...(cursorHistorico ? { cursor: { id: cursorHistorico }, skip: 1 } : {}),
       select: { id: true },
     });
     for (const pedido of pedidos) await enfileirarPagamento('CONFERIR', pedido.id);
-    cursorHistorico = pedidos.length === 20 ? pedidos.at(-1)!.id : undefined;
+    cursorHistorico = pedidos.length === 10 ? pedidos.at(-1)!.id : undefined;
   }, conferencia.intervaloVarreduraMs);
   return async () => { await Promise.all(tarefas.map(parar => parar())); };
 }

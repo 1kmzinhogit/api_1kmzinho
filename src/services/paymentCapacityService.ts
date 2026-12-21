@@ -3,6 +3,7 @@ import { Payment, PaymentRefund } from 'mercadopago';
 import { prisma } from '../config/db.js';
 import { mp } from '../config/mercadoPago.js';
 import { config } from '../config/env.js';
+import { monitorarClienteMp } from './operationalMonitoring.js';
 import { CatalogError, loadCatalogLot, reserveCatalogCategory } from './catalogService.js';
 import { encontrarRegraCapacidadeCompartilhada } from './sharedCapacityRules.js';
 
@@ -58,7 +59,7 @@ export async function reembolsarPagamentoSemVaga(pagamentoMp: Awaited<ReturnType
     reembolso = { status: pagamentoMp.status, confirmadoNoProvedor: true };
   } else {
     if (pagamentoMp.status !== 'approved') throw new Error('Pagamento excedente ainda não está disponível para reembolso.');
-    const retorno = await new PaymentRefund(mp).create({
+    const retorno = await monitorarClienteMp(new PaymentRefund(mp), 'PaymentRefund').create({
       payment_id: idPagamentoMp,
       requestOptions: { idempotencyKey: `lotacao-${idPagamentoMp}`, timeout: config.mercadoPago.requestTimeoutMs },
     });

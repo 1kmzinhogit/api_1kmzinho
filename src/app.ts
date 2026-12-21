@@ -2,8 +2,10 @@ import cors from "cors";
 import express from "express";
 import routes from "./routes/index.js";
 import { exigirSessaoAdmin } from './services/adminAuthService.js';
+import { monitoramento } from './services/operationalMonitoring.js';
 
 const app = express();
+app.use(monitoramento.middleware());
 
 // Cada variável pode receber uma ou mais URLs separadas por vírgula. Isso permite
 // manter, por exemplo, o site principal e mais de um domínio do painel publicados.
@@ -21,7 +23,7 @@ app.use(cors({
   credentials: true,
   methods: ["GET", "POST", "PUT", "PATCH", "DELETE"],
   allowedHeaders: ["Content-Type", "Authorization", "x-admin-token", "X-Admin-Client"],
-  exposedHeaders: ["Retry-After"],
+  exposedHeaders: ["Retry-After", "X-Request-Id"],
 }));
 
 // Authenticate uploads before accepting their larger JSON body (base64 is transport only).

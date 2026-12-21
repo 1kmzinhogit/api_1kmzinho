@@ -7,9 +7,10 @@ export function configuracaoConferenciaPagamento(env: NodeJS.ProcessEnv = proces
     return valor;
   }
   return {
-    intervaloConferenciaMs: inteiro('PAYMENT_RECHECK_INTERVAL_MS', 300000, 1000, 86400000),
-    intervaloVarreduraMs: inteiro('PAYMENT_RECHECK_SCAN_INTERVAL_MS', 10000, 1000, 3600000),
-    concorrencia: inteiro('PAYMENT_CHECK_CONCURRENCY', 2, 1, 2),
+    intervaloConferenciaMs: inteiro('PAYMENT_RECHECK_INTERVAL_MS', 86400000, 1000, 86400000),
+    intervaloVarreduraMs: inteiro('PAYMENT_RECHECK_SCAN_INTERVAL_MS', 60000, 1000, 3600000),
+    intervaloConsumoMs: inteiro('PAYMENT_CHECK_INTERVAL_MS', 5000, 1000, 60000),
+    concorrencia: inteiro('PAYMENT_CHECK_CONCURRENCY', 1, 1, 2),
   };
 }
 
@@ -18,7 +19,11 @@ export function filtroConferenciaPagamentos(agora: Date, intervaloMs: number): P
     idPreferencia: { not: null }, referenciaExterna: { not: null },
     OR: [
       {
-        status: { in: ['APROVADO', 'CANCELADO', 'REJEITADO'] },
+        status: 'APROVADO',
+        OR: [{ pagamentoVerificadoEm: null }, { pagamentoVerificadoEm: { lt: new Date(agora.getTime() - 86400000) } }],
+      },
+      {
+        status: { in: ['CANCELADO', 'REJEITADO'] },
         OR: [{ pagamentoVerificadoEm: null }, { pagamentoVerificadoEm: { lt: new Date(agora.getTime() - intervaloMs) } }],
       },
       {

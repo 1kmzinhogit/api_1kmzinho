@@ -19,7 +19,7 @@ global.prismaGlobal = {
 } as unknown as import('@prisma/client').PrismaClient;
 const { prisma } = await import('../config/db.js');
 const { MerchantOrder, Payment, Preference } = await import('mercadopago');
-const { processarWebhookPagamento, reconciliarPedidoPendente, verificarPagamentoPedido } = await import('./paymentService.js');
+const { processarWebhookPagamento, reconciliarPedidoPendente, verificarPagamentoPedido, conferirPagamentoHistorico } = await import('./paymentService.js');
 const { handleWebhook } = await import('../webhooks/mercadoPago.js');
 const { consultarStatusPagamento } = await import('../controllers/paymentStatusController.js');
 const { executarTarefaPagamento } = await import('./paymentQueue.js');
@@ -30,6 +30,37 @@ afterEach(() => mock.restoreAll());
 const idPedido = '11111111-1111-4111-8111-111111111111';
 const pedidoBase = { id: idPedido, referenciaExterna: idPedido, status: 'PENDENTE', idPagamento: null, idPreferencia: 'preference-1', nomeEvento: 'Corrida', lote: 'Lote 1', total: 35.3, codigoCupom: null, numeroInscricao: null, criadoEm: new Date() };
 const pagamentoBase = { id: 123, external_reference: idPedido, status: 'approved', transaction_amount: 35.3, currency_id: 'BRL', collector_id: 456 };
+
+test('tarefa pendente antiga encerra sem consultar Mercado Pago após aprovação ou cancelamento', async () => {
+  let status = 'APROVADO';
+  mock.method(prisma.pedido, 'findUnique', async () => ({ ...pedidoBase, status }));
+  const get = mock.method(Payment.prototype, 'get', async () => { throw new Error('Consulta indevida'); });
+  const search = mock.method(Payment.prototype, 'search', async () => { throw new Error('Busca indevida'); });
+  const update = mock.method(prisma.pedido, 'updateMany', async () => { throw new Error('Alteração indevida'); });
+  await reconciliarPedidoPendente(idPedido);
+  status = 'CANCELADO';
+  await reconciliarPedidoPendente(idPedido);
+  assert.equal(get.mock.callCount() + search.mock.callCount() + update.mock.callCount(), 0);
+});
+
+test('tarefa histórica antiga não consulta aprovado já atualizado por webhook nas últimas 24h', async () => {
+  mock.method(prisma.pedido, 'findUnique', async () => ({ ...pedidoBase, status: 'APROVADO', idPagamento: '123', pagamentoVerificadoEm: new Date(), resultadoVerificacaoPagamento: 'APROVADO' }));
+  const get = mock.method(Payment.prototype, 'get', async () => { throw new Error('Consulta indevida'); });
+  const search = mock.method(Payment.prototype, 'search', async () => { throw new Error('Busca indevida'); });
+  await conferirPagamentoHistorico(idPedido);
+  assert.equal(get.mock.callCount() + search.mock.callCount(), 0);
+});
+
+test('conferência diária vencida ainda consulta e valida pagamento aprovado', async () => {
+  mock.method(prisma.pedido, 'findUnique', async () => ({ ...pedidoBase, status: 'APROVADO', idPagamento: '123',
+    pagamentoVerificadoEm: new Date(Date.now() - 25 * 3600_000), resultadoVerificacaoPagamento: 'APROVADO', pagamentos: [] }));
+  const get = mock.method(Payment.prototype, 'get', async () => ({ ...pagamentoBase }));
+  mock.method(Preference.prototype, 'get', async () => ({ collector_id: 456 }));
+  const transaction = mock.method(prisma, '$transaction', async () => ({ status: 'APROVADO', idPagamento: '123' }));
+  await conferirPagamentoHistorico(idPedido);
+  assert.equal(get.mock.callCount(), 1);
+  assert.equal(transaction.mock.callCount(), 1);
+});
 
 function resposta() {
   const state = { code: 200, body: undefined as unknown, headers: {} as Record<string, string> };
