@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "test:monitoramento": "node --import tsx --test src/services/operationalMonitoring.test.ts src/services/operationalMonitoringRuntime.test.ts src/services/paymentHistoryRules.test.ts src/services/paymentQueue.test.ts src/services/paymentSync.test.ts",
     "test:consultas": "node --import tsx --test src/services/codigoPedidoService.test.ts src/services/participantSearchService.test.ts src/services/participantSearchRules.test.ts src/services/kitDelivery.test.ts src/services/capacityAvailability.test.ts",
     "consultas:migrar": "prisma db execute --file prisma/migrations/20261219000000_contadores_codigo_pedido/migration.sql --schema prisma/schema.prisma",
     "test:banco": "node --import tsx --test src/config/db.test.ts",

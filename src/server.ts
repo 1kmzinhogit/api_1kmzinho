@@ -22,6 +22,7 @@ try {
       conectar: async () => { await banco.$connect(); await banco.$queryRaw`SELECT 1`; },
       desconectar: () => banco.$disconnect(),
       iniciarApi: async () => {
+        const { iniciarMonitoramentoOperacional } = await import('./services/operationalMonitoringRuntime.js');
         const { app } = await import('./app.js');
         app.locals.processRole = papel;
         app.locals.processLayout = process.env.RUNTIME_LAYOUT ?? 'standalone';
@@ -29,14 +30,19 @@ try {
         return new Promise<Encerrar>((resolve, reject) => {
           const servidor = app.listen(porta, () => {
             console.log(`Servidor rodando na porta ${porta}; papel=${papel}`);
-            resolve(() => new Promise<void>((concluido, falhou) => {
-              servidor.close(erro => erro ? falhou(erro) : concluido());
-            }));
+            const pararMonitoramento = iniciarMonitoramentoOperacional({ coletarFila: false });
+            resolve(async () => {
+              await new Promise<void>((concluido, falhou) => {
+                servidor.close(erro => erro ? falhou(erro) : concluido());
+              });
+              await pararMonitoramento();
+            });
           });
           servidor.once('error', reject);
         });
       },
       iniciarWorker: async () => {
+        const { iniciarMonitoramentoOperacional } = await import('./services/operationalMonitoringRuntime.js');
         const { iniciarSincronizacaoPagamentos } = await import('./services/paymentSyncScheduler.js');
         const { iniciarVerificadorRelatoriosDeLote } = await import('./services/loteNotificationScheduler.js');
         const { iniciarMetricasWorker } = await import('./services/workerMetrics.js');
@@ -44,6 +50,7 @@ try {
         try {
           tarefas.push(iniciarSincronizacaoPagamentos());
           tarefas.push(iniciarVerificadorRelatoriosDeLote());
+          tarefas.push(iniciarMonitoramentoOperacional({ coletarFila: false }));
           tarefas.push(iniciarMetricasWorker());
         } catch (erro) {
           await Promise.allSettled(tarefas.map(parar => parar()));

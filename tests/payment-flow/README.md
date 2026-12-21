@@ -44,7 +44,7 @@ Os recursos de teste são identificados por label e removidos após a execução
 10. Estorno imediatamente antes da baixa, com banco ainda aprovado: a conferência síncrona bloqueia a entrega e atualiza o estado.
 11. Indisponibilidade do provedor: HTTP 503 sem baixa ou auditoria de entrega.
 
-Para validar a elegibilidade e a varredura sem aguardar minutos, o ambiente descartável usa `PAYMENT_RECHECK_INTERVAL_MS=5000` e `PAYMENT_RECHECK_SCAN_INTERVAL_MS=1000`. `environment.json` registra esses valores. Os padrões de produção são cinco minutos e dez segundos, cobertos por testes unitários; os tempos de recuperação do Docker não devem ser divulgados como prazo de produção.
+Para validar a elegibilidade e a varredura sem aguardar minutos, o ambiente descartável usa `PAYMENT_RECHECK_INTERVAL_MS=5000` e `PAYMENT_RECHECK_SCAN_INTERVAL_MS=1000`. `environment.json` registra esses valores. Os padrões de produção são conferência diária, varredura de um minuto e um consumidor histórico a cada cinco segundos; aprovados respeitam 24 horas mesmo com configuração legada mais curta, cobertos por testes unitários; os tempos de recuperação do Docker não devem ser divulgados como prazo de produção.
 
 `report.json` contém resultados e limitações; `environment.json` registra revisão da API e imagem; os PNGs registram a interface; `comprovante-teste.pdf` contém somente dados fictícios. Logs dos containers são salvos antes da limpeza.
 
