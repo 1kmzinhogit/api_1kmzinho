@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { after, afterEach, before, mock, test } from 'node:test';
+import { Payment, Preference } from 'mercadopago';
 import type { AddressInfo } from 'node:net';
 
 process.env.NODE_ENV = 'test';
@@ -206,7 +207,13 @@ test('novo titular, mesmo sem compras anteriores, consulta a inscrição e baixa
 test('entrega com versão anterior ao repasse é bloqueada', async () => {
   mock.method(prisma, '$transaction', async (callback: any) => callback(prisma));
   const update = mock.method(prisma.pedido, 'updateMany', async () => ({ count: 0 }));
-  mock.method(prisma.pedido, 'findUnique', async () => ({ ...order, atualizadoEm: new Date('2026-12-10T11:00:00Z') }));
+  mock.method(Payment.prototype, 'get', async () => ({ id: 123, external_reference: id, status: 'approved', transaction_amount: 85, currency_id: 'BRL', collector_id: 456 }));
+  mock.method(Preference.prototype, 'get', async () => ({ collector_id: 456 }));
+  mock.method(prisma, '$queryRaw', async () => []);
+  mock.method(prisma.pedido, 'findUnique', async () => ({
+    ...order, atualizadoEm: new Date('2026-12-10T11:00:00Z'), total: 85,
+    idPagamento: '123', idPreferencia: 'preferencia-teste', referenciaExterna: id,
+  }));
   const response = await fetch(`${origin}/admin/pedidos/${id}/kit`, { method: 'PATCH', headers: headers(), body: JSON.stringify({ esperadoAtualizadoEm: version }) });
   assert.equal(response.status, 409);
   assert.match((await response.json()).erro, /titular alterados/);
