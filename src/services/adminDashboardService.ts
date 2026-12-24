@@ -242,7 +242,7 @@ export async function listarPedidosDashboard(query: Record<string, unknown>) {
   const select = {
         aprovadoEm: true, pagamentoVerificadoEm: true, pagamentoSincronizadoEm: true, resultadoVerificacaoPagamento: true,
         pagamentos: { orderBy: { criadoEm: 'asc' }, select: { status: true, criadoEm: true, respostaRaw: true } },
-        id: true, codigoPedido: true, numeroInscricao: true, status: true, nomePessoa: true,
+        id: true, codigoPedido: true, modoNumeroPeito: true, numeroPeito: true, numeroInscricao: true, status: true, nomePessoa: true,
         email: true, contato: true, nomeEvento: true, distancia: true, lote: true,
         categoria: true, equipe: true, numeroCamisa: true, corCamisa: true,
         valorIngresso: true, total: true, criadoEm: true, atualizadoEm: true, comprovanteEnviadoEm: true,
@@ -273,7 +273,9 @@ export async function listarPedidosDashboard(query: Record<string, unknown>) {
   const recebedores = await recebedoresEntregas(prisma, pedidos);
   return {
     pagina, limite, total, totalPaginas: Math.ceil(total / limite), ...(entregaKit ? { totalAprovadas } : {}),
-    pedidos: pedidos.map(({ pagamentos, ...pedido }) => ({ ...pedido, recebedorTerceiro: recebedores.get(pedido.id) ?? null, ...obterDataPagamento(pedido, pagamentos),
+    pedidos: pedidos.map(({ pagamentos, ...pedido }) => ({ ...pedido,
+      numeroPeito: pedido.numeroPeito ?? (pedido.modoNumeroPeito === 'INSCRICAO' ? pedido.numeroInscricao : null),
+      numeroPeitoNaEntrega: pedido.modoNumeroPeito === 'ENTREGA', recebedorTerceiro: recebedores.get(pedido.id) ?? null, ...obterDataPagamento(pedido, pagamentos),
       ...obterInfoReembolso(pagamentos, pedido.total) })),
   };
 }

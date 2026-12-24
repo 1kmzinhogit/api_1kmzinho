@@ -490,3 +490,65 @@ test('novos filtros inválidos são rejeitados antes de consultar o banco', asyn
   }
   assert.equal(find.mock.callCount(), 0);
 });
+
+const entregarComNumero = (numeroPeito: unknown) => fetch(`${origin}/admin/pedidos/${id}/kit`, {
+  method: 'PATCH', headers: headers(), body: JSON.stringify({ numeroPeito }),
+});
+
+test('número de peito só é aceito e exigido em corrida configurada', async () => {
+  const update = mock.method(prisma.pedido, 'updateMany', async () => ({ count: 1 }));
+  assert.equal((await entregarComNumero(42)).status, 400);
+  mock.method(prisma, '$queryRaw', async () => [{ nome: order.nomeEvento }]);
+  for (const invalid of [undefined, null, -1, 1.2, 0, '12', 2147483648]) {
+    assert.equal((await entregarComNumero(invalid)).status, 400);
+  }
+  assert.equal(update.mock.callCount(), 0);
+  const result = await entregarComNumero(42);
+  assert.equal(result.status, 200);
+  assert.equal((await result.json()).numeroPeito, 42);
+  const data = update.mock.calls[0]!.arguments[0]!.data;
+  assert.equal(data.numeroPeito, 42);
+  assert.ok(data.kitEntregueEm instanceof Date);
+});
+
+test('número de peito repetido retorna conflito sem registrar aprovação', async () => {
+  mock.method(prisma, '$queryRaw', async () => [{ nome: order.nomeEvento }]);
+  const audit = mock.method(prisma, '$executeRaw', async () => 1);
+  mock.method(prisma.pedido, 'updateMany', async () => {
+    throw new Prisma.PrismaClientKnownRequestError('Unique constraint', {
+      code: 'P2002', clientVersion: '5', meta: { target: ['nome_evento', 'numero_peito'] },
+    });
+  });
+  const result = await entregarComNumero(42);
+  assert.equal(result.status, 409);
+  assert.match((await result.json()).erro, /já usado/);
+  assert.equal(audit.mock.callCount(), 0);
+});
+
+test('consulta pública verifica o mesmo número em toda a corrida sem expor o titular', async () => {
+  const kitId = 'catalogo-lote-' + id;
+  const consultar = (numero: string) => fetch(origin + '/catalogo/numero-peito?kitId=' + kitId + '&numeroPeito=' + numero);
+  const config = { nome: 'Corrida de teste', modoNumeroPeito: 'ESCOLHA', kits: [{ lotes: [{ id: kitId, ativo: true }] }] };
+  mock.method(prisma, '$queryRaw', async () => [{ id, publicado: config }]);
+  const lookup = mock.method(prisma.pedido, 'findUnique', async () => null as { id: string } | null);
+  const free = await consultar('41');
+  assert.equal(free.status, 200);
+  assert.deepEqual(await free.json(), { disponivel: true });
+  assert.deepEqual(lookup.mock.calls[0]!.arguments[0]!.where, { nomeEvento_numeroPeito: { nomeEvento: config.nome, numeroPeito: 41 } });
+  lookup.mock.mockImplementation(async () => ({ id }));
+  assert.deepEqual(await (await consultar('41')).json(), { disponivel: false });
+  for (const n of ['0', '1.1', '2147483648']) assert.equal((await consultar(n)).status, 400);
+  config.modoNumeroPeito = 'ENTREGA';
+  assert.equal((await consultar('41')).status, 400);
+  assert.equal(lookup.mock.callCount(), 2);
+});
+
+test('checkout respeita o modo do card e exige número válido na escolha', async () => {
+  const { checkoutBib } = await import('./catalogService.js');
+  for (const mode of [undefined, 'INSCRICAO', 'ENTREGA'] as const) {
+    assert.equal(checkoutBib(mode, undefined), undefined);
+    assert.throws(() => checkoutBib(mode, 7), /não permite/);
+  }
+  for (const n of [undefined, null, '42', 0, -1, 3.5, 2147483648]) assert.throws(() => checkoutBib('ESCOLHA', n), /positivo/);
+  assert.equal(checkoutBib('ESCOLHA', 42), 42);
+});

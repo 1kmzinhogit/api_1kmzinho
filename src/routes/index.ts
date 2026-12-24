@@ -60,6 +60,7 @@ router.get('/pagamentos/status', consultarStatusPagamento);
 router.get('/catalogo/corridas', catalogo.listPublic);
 router.get('/catalogo/corridas/:slug', catalogo.listPublic);
 router.get('/catalogo/midias/:id', catalogo.media);
+router.get('/catalogo/numero-peito', catalogo.bibAvailability);
 router.get('/catalogo/disponibilidade', catalogo.availability);
 
 // Painel administrativo (sessão por cookie httpOnly)

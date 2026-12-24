@@ -7,6 +7,17 @@ function failure(res: Response, error: unknown) {
   console.error('Falha no catálogo de novas corridas:', error);
   return res.status(500).json({ erro: 'Não foi possível acessar o catálogo. Confira a configuração e a migração do banco.' });
 }
+export async function bibAvailability(req: Request, res: Response) {
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    const { kitId, numeroPeito } = req.query;
+    if (typeof kitId !== 'string' || !/^catalogo-lote-[a-f0-9-]{36}$/.test(kitId) ||
+        typeof numeroPeito !== 'string' || !/^[1-9][0-9]{0,9}$/.test(numeroPeito)) {
+      throw new service.CatalogError('Lote ou número inválido.');
+    }
+    return res.json({ disponivel: await service.bibAvailable(kitId, Number(numeroPeito)) });
+  } catch (error) { return failure(res, error); }
+}
 export async function listAdmin(req: Request, res: Response) {
   try { return res.json({ eventos: await service.listCatalogAdmin(req.query.lixeira === 'true') }); } catch (error) { return failure(res, error); }
 }

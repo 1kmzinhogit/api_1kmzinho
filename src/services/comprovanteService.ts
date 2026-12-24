@@ -8,6 +8,8 @@ export type DadosComprovante = {
   corCamisa?: string | null;
   equipe?: string | null;
   numeroInscricao: number;
+  numeroPeito?: number | null;
+  modoNumeroPeito?: string;
   codigoPedido: string | null;
   nomePessoa: string;
   nomeEvento: string;
@@ -48,6 +50,7 @@ export function gerarPDFComprovante(dados: DadosComprovante): Promise<Buffer> {
 
     doc.moveTo(48, 245).lineTo(547, 245).stroke("#d6dce1");
     doc.y = 260;
+    escreverLinha(doc, "Número de peito", numeroPeitoComprovante(dados));
     escreverLinha(doc, "Participante", dados.nomePessoa);
     escreverLinha(doc, "Evento", dados.nomeEvento);
     escreverLinha(doc, "Distância", dados.distancia);
@@ -109,4 +112,8 @@ function formatarData(data: Date) {
     timeStyle: "short",
     timeZone: "America/Sao_Paulo",
   }).format(data);
+}
+
+export function numeroPeitoComprovante(dados: Pick<DadosComprovante, 'numeroPeito' | 'modoNumeroPeito' | 'numeroInscricao'>) {
+  return String(dados.numeroPeito ?? (dados.modoNumeroPeito === 'ENTREGA' ? 'Definido na entrega do kit' : dados.numeroInscricao));
 }

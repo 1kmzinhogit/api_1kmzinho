@@ -121,6 +121,7 @@ test('aprovação repetida preserva número e data sem reenviar comprovante hist
   await processarWebhookPagamento('123');
   assert.equal(atual.status, 'APROVADO');
   assert.equal(atual.numeroInscricao, 8);
+  assert.equal(atual.numeroPeito, 8);
   assert.equal(writes.filter(args => String(args[0]).includes('INSERT INTO fila_pagamentos')).length, 1);
   assert.equal(atual.aprovadoEm.toISOString(), '2026-12-07T18:00:00.000Z');
   assert.ok(atual.pagamentoSincronizadoEm instanceof Date);

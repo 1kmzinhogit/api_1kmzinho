@@ -96,6 +96,11 @@ export async function publishCatalogEvent(id: string, version: number, publishin
     const config = validate(row.rascunho, publishing);
     const previous = row.ultima_publicacao;
     if (publishing) {
+      // Números automáticos e escolhidos não podem disputar a mesma sequência.
+      if (previous && (previous.modoNumeroPeito ?? 'INSCRICAO') !== (config.modoNumeroPeito ?? 'INSCRICAO') &&
+          await tx.pedido.findFirst({ where: { nomeEvento: config.nome }, select: { id: true } })) {
+        throw new CatalogError('Não é possível trocar a numeração de peito depois do primeiro pedido.', 409);
+      }
       await canonicalAssets(tx, config);
       validate(config, true);
       const quotas = catalogQuotaAvailability(config, await readCatalogOccupancy(tx, config.nome));
@@ -181,6 +186,26 @@ export async function loadCatalogLot(client: Client, lotId: string) {
   }
   throw new CatalogError('Este lote não está disponível.');
 }
+export function checkoutBib(mode: CatalogConfig['modoNumeroPeito'], value: unknown) {
+  if (mode !== 'ESCOLHA') {
+    if (value !== undefined) throw new CatalogError('Esta corrida não permite escolher o número de peito.');
+    return undefined;
+  }
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > 2147483647) {
+    throw new CatalogError('Informe um número de peito inteiro e positivo.');
+  }
+  return value;
+}
+
+export async function bibAvailable(kitId: string, numeroPeito: number) {
+  const { config } = await loadCatalogLot(prisma, kitId);
+  checkoutBib(config.modoNumeroPeito, numeroPeito);
+  const existing = await prisma.pedido.findUnique({
+    where: { nomeEvento_numeroPeito: { nomeEvento: config.nome, numeroPeito } }, select: { id: true },
+  });
+  return !existing;
+}
+
 export async function resolveCatalogCheckout(client: Client, lotId: string, distance: unknown, shirt?: string, color?: string) {
   const result = await loadCatalogLot(client, lotId);
   let chosenDistance: string;

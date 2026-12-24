@@ -15,6 +15,7 @@ export type CatalogKit = {
 }
 export type CatalogConfig = {
   schemaVersion: 1; nome: string; slug: string; descricao: string; observacoes: string
+  modoNumeroPeito?: 'INSCRICAO' | 'ENTREGA' | 'ESCOLHA'
   modalidade: 'PRESENCIAL' | 'VIRTUAL'; organizador: string; equipe: string
   local: string; data: string; hora: string
   imagens: CatalogImage[]; compartilhamento: CatalogMedia | null
@@ -73,6 +74,7 @@ function media(value: unknown): asserts value is CatalogMedia {
 }
 export function validateCatalogConfig(input: unknown, publishing = false): CatalogConfig {
   check(record(input) && input.schemaVersion === CATALOG_VERSION, 'Versão de cadastro inválida.')
+  check(input.modoNumeroPeito === undefined || ['INSCRICAO', 'ENTREGA', 'ESCOLHA'].some(mode => mode === input.modoNumeroPeito), 'Opção de número de peito inválida.')
   for (const [key, max] of Object.entries({ nome: 160, slug: 180, descricao: 6000, observacoes: 2000, organizador: 160, equipe: 160, local: 400, data: 10, hora: 5 })) {
     check(text(input[key], max), `Campo ${key} inválido (máximo ${max} caracteres).`)
   }

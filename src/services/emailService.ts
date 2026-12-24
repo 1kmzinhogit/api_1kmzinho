@@ -1,6 +1,6 @@
 import nodemailer from "nodemailer";
 import {
-  formatarNumeroInscricao,
+  formatarNumeroInscricao, numeroPeitoComprovante,
   gerarPDFComprovante,
   type DadosComprovante,
 } from "./comprovanteService.js";
@@ -158,6 +158,7 @@ export async function enviarComprovanteInscricao(
           <p>Olá, <strong>${escaparHtml(dados.nomePessoa)}</strong>.</p>
           <p>Seu pagamento foi confirmado e sua inscrição está garantida.</p>
           <p style="font-size: 20px;"><strong>Nº da sua inscrição: ${numeroFormatado}</strong></p>
+          <p>Número de peito: ${numeroPeitoComprovante(dados)}</p>
           <ul>
             <li><strong>Evento:</strong> ${escaparHtml(dados.nomeEvento)}</li>
             <li><strong>Distância:</strong> ${escaparHtml(dados.distancia)}</li>
