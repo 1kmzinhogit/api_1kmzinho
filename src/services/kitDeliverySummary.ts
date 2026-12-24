@@ -45,9 +45,9 @@ export async function resumoEntregasKits(req: Request, res: Response) {
     const limite = 20;
     const totalPaginas = Math.ceil(total / limite);
     const pagina = Math.min(filters.pagina, Math.max(1, totalPaginas));
-    const entregas = await prisma.$queryRaw<Array<{ id: string; nomeParticipante: string; numeroInscricao: number | null;
+    const entregas = await prisma.$queryRaw<Array<{ id: string; nomeParticipante: string; numeroPeito: number | null; numeroInscricao: number | null;
       nomeEvento: string; lote: string; numeroCamisa: string | null; entregueEm: Date; recebedorTerceiro: { nomeCompleto: string } | null }>>`
-      SELECT p.id, p.nome_pessoa AS "nomeParticipante", p.numero_inscricao AS "numeroInscricao", p.nome_evento AS "nomeEvento",
+      SELECT p.id, p.nome_pessoa AS "nomeParticipante", COALESCE(p.numero_peito, CASE WHEN p.modo_numero_peito = 'INSCRICAO' THEN p.numero_inscricao END) AS "numeroPeito", p.numero_inscricao AS "numeroInscricao", p.nome_evento AS "nomeEvento",
         p.lote, p.numero_camisa AS "numeroCamisa", p.kit_entregue_em AT TIME ZONE 'UTC' AS "entregueEm",
         CASE WHEN a.nome_terceiro IS NULL THEN NULL ELSE json_build_object('nomeCompleto', a.nome_terceiro) END AS "recebedorTerceiro"
       ${from} ORDER BY p.kit_entregue_em DESC, p.id DESC LIMIT ${limite} OFFSET ${(pagina - 1) * limite}`;

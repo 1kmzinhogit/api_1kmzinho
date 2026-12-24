@@ -19,6 +19,7 @@ export interface CheckoutInput {
   equipe: string
   categoria?: CategoriaPedido
   cupom?: string
+  numeroPeito?: number
   numeroCamisa?: string
   /** Distância personalizada informada pelo participante em quilômetros. */
   distanciaPersonalizada?: string | number

@@ -15,7 +15,7 @@ export async function gerarExcelKits(nomeEvento: string): Promise<Buffer> {
   const cabecalhos = [
     "Nº inscrição", "Nome completo", "CPF", "E-mail", "Contato", "Equipe",
     "Evento", "Distância", "Kit/lote", "Categoria", "Tamanho da camisa",
-    "Cor da camisa", "Itens", "Valor da inscrição", "Total pago", "Pedido criado em", "Pagamento aprovado em", "Data do pagamento estimada",
+    "Cor da camisa", "Itens", "Valor da inscrição", "Total pago", "Pedido criado em", "Pagamento aprovado em", "Data do pagamento estimada", "Número de peito",
   ];
   const linhas = pedidos.map((pedido) => [
     pedido.numeroInscricao ?? "",
@@ -36,6 +36,7 @@ export async function gerarExcelKits(nomeEvento: string): Promise<Buffer> {
     pedido.criadoEm.toISOString(),
     obterDataPagamento(pedido, pedido.pagamentos).dataPagamento?.toISOString() ?? '',
     obterDataPagamento(pedido, pedido.pagamentos).dataPagamentoEstimada ? 'Sim' : 'Não',
+    pedido.numeroPeito ?? (pedido.modoNumeroPeito === 'INSCRICAO' ? pedido.numeroInscricao ?? '' : ''),
   ]);
 
   const xml = `<?xml version="1.0" encoding="UTF-8"?>
@@ -54,7 +55,7 @@ export async function gerarExcelKits(nomeEvento: string): Promise<Buffer> {
      celula(valor, typeof valor === "number" ? "Number" : "String", indice === 13 || indice === 14 ? "Currency" : undefined)
    ).join("")}</Row>`).join("\n")}
   </Table>
-  <AutoFilter xmlns="urn:schemas-microsoft-com:office:excel" x:Range="R1C1:R${linhas.length + 1}C16"/>
+  <AutoFilter xmlns="urn:schemas-microsoft-com:office:excel" x:Range="R1C1:R${linhas.length + 1}C19"/>
  </Worksheet>
 </Workbook>`;
 

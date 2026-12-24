@@ -124,6 +124,8 @@ model Pedido {
   total          Float
   nomePessoa     String    @map("nome_pessoa")
   numeroCamisa   String?   @map("numero_camisa")
+  modoNumeroPeito String   @default("INSCRICAO") @map("modo_numero_peito")
+  numeroPeito    Int?     @map("numero_peito")
   numeroInscricao Int?     @map("numero_inscricao")
   comprovanteEnviadoEm DateTime? @map("comprovante_enviado_em")
   comprovanteReservadoEm DateTime? @map("comprovante_reservado_em")
@@ -142,6 +144,7 @@ model Pedido {
 
   @@unique([nomeEvento, lote, codigoPedido])
   @@unique([nomeEvento, numeroInscricao])
+  @@unique([nomeEvento, numeroPeito])
   @@index([status])
   @@index([criadoEm(sort: Desc), id(sort: Desc)], map: "pedidos_busca_cursor_idx")
   @@index([nomeEvento, criadoEm(sort: Desc), id(sort: Desc)], map: "pedidos_evento_busca_cursor_idx")

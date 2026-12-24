@@ -36,7 +36,7 @@ import { CheckoutPagamentoIndisponivelError } from "./paymentErrors.js";
 import { aceitarAtualizacaoPagamento, dataAprovacaoPagamento, validarPagamentoRecebido, intervaloReconciliacaoPendente } from './paymentSyncRules.js';
 import { enfileirarPagamento, solicitarReconciliacao } from './paymentQueue.js';
 import { enviarComprovanteInscricao } from './emailService.js';
-import { loadCatalogLot, resolveCatalogCheckout, reserveCatalogCategory } from './catalogService.js';
+import { checkoutBib, CatalogError, loadCatalogLot, resolveCatalogCheckout, reserveCatalogCategory } from './catalogService.js';
 
 import { verificarVagaParaAprovacao, pagamentoSemVaga, reembolsarPagamentoSemVaga } from './paymentCapacityService.js';
 
@@ -115,6 +115,8 @@ export async function criarPedido(payload: CheckoutInput) {
           const regraCatalogo = payload.kitId.startsWith('catalogo-lote-')
             ? await resolveCatalogCheckout(tx, payload.kitId, payload.distanciaPersonalizada, payload.numeroCamisa, payload.corCamisa)
             : null;
+          const modoNumeroPeito = regraCatalogo?.config.modoNumeroPeito ?? 'INSCRICAO';
+          const numeroPeito = checkoutBib(modoNumeroPeito, payload.numeroPeito);
           const distanciaPedido = regraCatalogo?.distancia ?? distanciaPersonalizada ?? kitResolvido.distanciaAlias;
           const kit = await buscarKitCheckout(tx, kitResolvido.kitId, categoria);
 
@@ -188,6 +190,7 @@ export async function criarPedido(payload: CheckoutInput) {
               id: idPedido,
               codigoPedido,
               referenciaExterna: idPedido,
+              modoNumeroPeito, numeroPeito,
               total,
               cpf: payload.cpf,
               contato: payload.contato,
@@ -261,20 +264,21 @@ export async function criarPedido(payload: CheckoutInput) {
       preferenceBody,
     });
 
-    if (erroTemporarioMercadoPago(error)) {
+    if (erroTemporarioMercadoPago(error) || pedido.numeroPeito) {
       await prisma.pedido.update({
         where: { id: pedido.id },
-        data: { status: "REJEITADO" },
+        data: { status: "REJEITADO", numeroPeito: null },
       }).catch((erroAtualizacao) => {
         console.error(`Não foi possível liberar o pedido ${pedido.id} após falha do Mercado Pago:`, erroAtualizacao);
       });
-      throw new CheckoutPagamentoIndisponivelError();
+      if (erroTemporarioMercadoPago(error)) throw new CheckoutPagamentoIndisponivelError();
     }
 
     throw error;
   }
 
   if (!resposta.id) {
+    if (pedido.numeroPeito) await prisma.pedido.update({ where: { id: pedido.id }, data: { status: "REJEITADO", numeroPeito: null } });
     throw new Error("Mercado Pago não retornou o ID da preferência.");
   }
 
@@ -900,7 +904,7 @@ async function registrarPagamento(params: {
           create: { idPagamentoMp: params.idPagamentoMp, idPedido: params.pedidoId, status: 'APROVADO', respostaRaw },
         });
         const cancelado = await tx.pedido.update({ where: { id: params.pedidoId }, data: {
-          status: 'CANCELADO', idPagamento: params.idPagamentoMp,
+          status: 'CANCELADO', idPagamento: params.idPagamentoMp, numeroPeito: null,
           pagamentoSincronizadoEm: agora, pagamentoVerificadoEm: agora,
           resultadoVerificacaoPagamento: 'SEM_VAGA_REEMBOLSO_PENDENTE',
         } });
@@ -948,6 +952,9 @@ async function registrarPagamento(params: {
         resultadoVerificacaoPagamento: params.status,
         ...(registrarAprovacao ? { aprovadoEm: dataAprovacao } : {}),
         ...(numeroInscricao ? { numeroInscricao } : {}),
+        ...(numeroInscricao && (pedidoAtual.modoNumeroPeito ?? 'INSCRICAO') === 'INSCRICAO' ? { numeroPeito: numeroInscricao } : {}),
+        ...((params.status === 'CANCELADO' || params.status === 'REJEITADO') && pedidoAtual.modoNumeroPeito === 'ESCOLHA' && !pedidoAtual.kitEntregueEm
+          ? { numeroPeito: null, modoNumeroPeito: 'ENTREGA' } : {}),
       },
     });
 
@@ -1108,6 +1115,9 @@ async function executarTransacaoComTentativa<T>(operacao: () => Promise<T>): Pro
     try {
       return await operacao();
     } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002' && String(error.meta?.target).includes('numero_peito')) {
+        throw new CatalogError('Número de peito indisponível. Escolha outro.', 409);
+      }
       const conflitoTransitorio =
         error instanceof Prisma.PrismaClientKnownRequestError &&
         (error.code === "P2034" ||
@@ -1268,6 +1278,7 @@ async function gerarComprovantePedido(pedido: Pedido) {
   });
   const pdf = await gerarPDFComprovante({
     numeroInscricao: pedido.numeroInscricao,
+    numeroPeito: pedido.numeroPeito, modoNumeroPeito: pedido.modoNumeroPeito,
     codigoPedido: pedido.codigoPedido,
     nomePessoa: pedido.nomePessoa,
     numeroCamisa: pedido.numeroCamisa, nomeNaCamisa: pedido.nomeNaCamisa,
@@ -1524,7 +1535,7 @@ export async function reembolsarPedido(params: {
 
     await tx.pedido.update({
       where: { id: pedido.id },
-      data: { status: "CANCELADO" },
+      data: { status: "CANCELADO", ...(pedido.modoNumeroPeito === 'ESCOLHA' && !pedido.kitEntregueEm ? { numeroPeito: null, modoNumeroPeito: 'ENTREGA' } : {}) },
     });
     await tx.pagamento.upsert({
       where: { idPagamentoMp },
