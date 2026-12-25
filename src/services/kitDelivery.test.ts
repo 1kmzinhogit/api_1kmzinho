@@ -307,10 +307,10 @@ test('evento fictício aparece apenas na lista administrativa de entrega', async
   const body = await events.json();
   const fake = body.eventos.find((event: { nomeEvento: string }) => event.nomeEvento === EVENTO_TESTE_KITS);
   assert.equal(fake.somentePainel, true);
-  assert.equal(fake.cpfsTeste.length, 156);
+  assert.equal(fake.cpfsTeste.length, 166);
   assert.equal(fake.origemTeste, 'Desafio Silvetes 2027');
-  assert.equal(fake.totalParticipantesTeste, 156);
-  assert.deepEqual(fake.contagemStatusTeste, { APROVADO: 116, PENDENTE: 32, REJEITADO: 3, CANCELADO: 5 });
+  assert.equal(fake.totalParticipantesTeste, 166);
+  assert.deepEqual(fake.contagemStatusTeste, { APROVADO: 126, PENDENTE: 32, REJEITADO: 3, CANCELADO: 5 });
   for (const example of fake.exemplosTeste) {
     assert.equal(participantesTesteKits.find(order => order.cpf === example.cpf)?.status, example.status);
   }
@@ -403,10 +403,10 @@ test('participante fictício gera PDF de teste sem pagamento real', async () => 
 });
 
 test('cópia da Silvetes usa identidades fictícias, preserva volume e não inventa camisa', () => {
-  assert.equal(participantesTesteKits.length, 156);
-  assert.equal(new Set(participantesTesteKits.map(order => order.id)).size, 156);
-  assert.equal(new Set(participantesTesteKits.map(order => order.cpf)).size, 156);
-  assert.deepEqual(informacoesTesteKits.contagemStatusTeste, { APROVADO: 116, PENDENTE: 32, REJEITADO: 3, CANCELADO: 5 });
+  assert.equal(participantesTesteKits.length, 166);
+  assert.equal(new Set(participantesTesteKits.map(order => order.id)).size, 166);
+  assert.equal(new Set(participantesTesteKits.map(order => order.cpf)).size, 166);
+  assert.deepEqual(informacoesTesteKits.contagemStatusTeste, { APROVADO: 126, PENDENTE: 32, REJEITADO: 3, CANCELADO: 5 });
   for (const order of participantesTesteKits.slice(0, 96)) {
     assert.match(order.nomePessoa, /^Participante Teste \d+$/);
     assert.match(order.cpf, /^00000000\d{3}$/);
@@ -551,4 +551,45 @@ test('checkout respeita o modo do card e exige número válido na escolha', asyn
   }
   for (const n of [undefined, null, '42', 0, -1, 3.5, 2147483648]) assert.throws(() => checkoutBib('ESCOLHA', n), /positivo/);
   assert.equal(checkoutBib('ESCOLHA', 42), 42);
+});
+
+test('dez inscrições de peito permitem busca por CPF, e-mail e nome e atribuição única na entrega', async () => {
+  const group = participantesTesteKits.filter(item => item.numeroPeitoNaEntrega);
+  assert.equal(group.length, 10);
+  const states: { id: string; dados: { numeroPeito: number }; atualizado_em: Date }[] = [];
+  mock.method(prisma, '$queryRaw', async (sql: TemplateStringsArray) => sql.join('').includes('FROM atendimentos_kits_teste') ? states : []);
+  mock.method(prisma, '$executeRaw', async (sql: TemplateStringsArray, id: string, numeroPeito: number) => {
+    if (sql.join('').includes('jsonb_build_object')) states.push({ id, dados: { numeroPeito }, atualizado_em: new Date() });
+    return 1;
+  });
+  mock.method(prisma.entregaKitTeste, 'create', async ({ data }: Prisma.EntregaKitTesteCreateArgs) => data);
+  async function searchBy(filters: Record<string, string>) {
+    const query = new URLSearchParams({ nomeEvento: EVENTO_TESTE_KITS, entregaKit: 'true', ...filters });
+    const res = await fetch(origin + '/admin/inscricoes?' + query, { headers: headers() });
+    assert.equal(res.status, 200);
+    return (await res.json()).pedidos;
+  }
+  for (const item of group) {
+    const filters: Record<string, string>[] = [{ cpf: item.cpf }, { email: item.email }, { nomeAproximado: item.nomePessoa }];
+    for (const filter of filters) {
+      const results = await searchBy(filter);
+      const found = results.find((row: { id: string }) => row.id === item.id);
+      assert.equal(found.numeroPeitoNaEntrega, true);
+      assert.equal(found.status, 'APROVADO');
+      assert.equal(found.numeroPeito, null);
+    }
+  }
+  async function deliver(index: number, numeroPeito?: number) {
+    const item = group[index]!;
+    const [current] = await searchBy({ cpf: item.cpf });
+    return fetch(origin + '/admin/pedidos/' + item.id + '/kit', {
+      method: 'PATCH', headers: headers(), body: JSON.stringify({ esperadoAtualizadoEm: current.atualizadoEm, numeroPeito }),
+    });
+  }
+  assert.equal((await deliver(0)).status, 400);
+  assert.equal((await deliver(0, 0)).status, 400);
+  assert.equal((await deliver(0, 501)).status, 200);
+  assert.equal((await searchBy({ cpf: group[0]!.cpf }))[0].numeroPeito, 501);
+  assert.equal((await deliver(1, 501)).status, 409);
+  assert.equal((await deliver(1, 502)).status, 200);
 });

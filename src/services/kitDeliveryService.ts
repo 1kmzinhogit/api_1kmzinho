@@ -15,8 +15,7 @@ export async function confirmarEntregaKit(id: string, esperadoAtualizadoEm?: unk
     throw new EntregaKitError('Versão do pedido inválida. Atualize a consulta.', 400);
   }
   if (participanteTesteKit(id)) {
-    if (numeroPeito !== undefined) throw new EntregaKitError('O evento de teste não usa número de peito.', 400);
-    return confirmarEntregaTesteKit(id, esperadoAtualizadoEm, operador, recebedorTerceiro);
+    return confirmarEntregaTesteKit(id, esperadoAtualizadoEm, operador, recebedorTerceiro, numeroPeito);
   }
   await conferirPagamentoParaEntrega(id);
   return prisma.$transaction(async tx => {

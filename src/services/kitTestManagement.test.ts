@@ -71,7 +71,7 @@ after(async () => { mock.restoreAll(); await new Promise<void>(resolve => server
 const searchBy = (filters: Record<string, string>) => request(`/admin/inscricoes?${new URLSearchParams({ nomeEvento: EVENTO_TESTE_KITS, ...filters })}`);
 
 test('todos os perfis fictícios têm e-mail único, nascimento e telefone sintéticos', () => {
-  assert.equal(new Set(participantesTesteKits.map(order => order.email)).size, 156);
+  assert.equal(new Set(participantesTesteKits.map(order => order.email)).size, 166);
   for (const order of participantesTesteKits) {
     assert.match(order.email, /^[^\s@]+@example\.invalid$/);
     assert.match(order.dataNascimento, /^1990-\d{2}-15$/);
@@ -202,7 +202,7 @@ test('editar e repassar preserva inscrição e atualiza consulta e conteúdo do 
   const pdf = Buffer.from(await response.arrayBuffer());
   const text = pdfText(pdf);
   for (const value of ['Marina Teste Repasse', 'GG', 'MARINA', 'Azul', 'Equipe Teste', 'SEM VALIDADE']) assert.ok(text.includes(value), value);
-  writeFileSync(new URL('../../../comprovante-teste.pdf', import.meta.url), pdf);
+  if (process.env.EXPORTAR_COMPROVANTE_TESTE) writeFileSync(new URL('../../../comprovante-teste.pdf', import.meta.url), pdf);
 });
 
 test('tela anterior ao repasse não entrega nem sobrescreve o novo titular', async () => {
@@ -270,7 +270,7 @@ test('60 inscrições adicionais têm camisas variadas e destinos válidos de re
   assert.equal(cenariosTesteAtendimento.length, 60);
   assert.equal(new Set(cenariosTesteAtendimento.map(item => item.cpfNovoTitular)).size, 60);
   assert.equal(new Set(cenariosTesteAtendimento.map(item => item.numeroCamisa)).size, 5);
-  assert.equal(participantesTesteKits.length, 156);
+  assert.equal(participantesTesteKits.length, 166);
   assert.deepEqual(cenariosTesteAtendimento.reduce<Record<string, number>>((counts, item) => ({ ...counts, [item.status]: (counts[item.status] ?? 0) + 1 }), {}), { APROVADO: 48, PENDENTE: 8, REJEITADO: 2, CANCELADO: 2 });
   for (const item of cenariosTesteAtendimento) {
     assert.equal(validarCpfRepasse(item.cpfNovoTitular), item.cpfNovoTitular);

@@ -16,7 +16,7 @@ const versaoPerfisTesteEm = new Date('2026-12-14T19:38:55.000Z');
 let sequencialTeste = 0;
 export const participantesTesteKits = perfisTesteKits.flatMap(({ quantidade, ...profile }) => Array.from({ length: quantidade }, () => {
   const number = ++sequencialTeste;
-  return { ...profile,
+  return { ...profile, numeroPeitoNaEntrega: false,
     id: `e17e6a00-0000-4000-8000-${String(number).padStart(12, '0')}`,
     cpf: String(number).padStart(11, '0'), nomePessoa: `Participante Teste ${String(number).padStart(2, '0')}`,
     nomeEvento: EVENTO_TESTE_KITS,
@@ -30,7 +30,7 @@ export const participantesTesteKits = perfisTesteKits.flatMap(({ quantidade, ...
   };
 }));
 
-participantesTesteKits.push(...cenariosTesteAtendimento.map(item => ({
+const participantesAtendimento = cenariosTesteAtendimento.map(item => ({
   ...participantesTesteKits[0]!,
   id: `e17e6a00-0000-4000-8000-${String(item.numero).padStart(12, '0')}`,
   cpf: item.cpf, nomePessoa: item.nomePessoa, codigoPedido: item.codigoPedido,
@@ -41,9 +41,25 @@ participantesTesteKits.push(...cenariosTesteAtendimento.map(item => ({
   lote: 'Kit completo de teste', valorIngresso: 80, total: 85, descontoCupom: 0,
   itens: [{ id: `teste-item-${item.numero}-0`, titulo: 'Kit completo de teste', quantidade: 1 },
     { id: `teste-item-${item.numero}-1`, titulo: 'Taxa de serviço fictícia', quantidade: 1 }],
-})));
+}));
+participantesTesteKits.push(...participantesAtendimento);
+
+const nomesPeito = ["Alice","Bernardo","Cecilia","Daniel","Estela","Fabricio","Giovana","Henrique","Isadora","Joaquim"];
+const exemplosPeito = nomesPeito.map((nome, index) => {
+  const numero = 157 + index;
+  const base = participantesAtendimento[index]!;
+  return {
+    ...base, id: 'e17e6a00-0000-4000-8000-' + String(numero).padStart(12, '0'),
+    nomePessoa: nome + ' Teste Peito', cpf: String(numero).padStart(11, '0'),
+    email: nome.toLowerCase() + '.peito@example.invalid', codigoPedido: 'TESTE-PEITO-' + numero,
+    numeroInscricao: numero, numeroPeitoNaEntrega: true, numeroPeito: null,
+    itens: base.itens.map((item, i) => ({ ...item, id: 'teste-item-' + numero + '-' + i })),
+  };
+});
+participantesTesteKits.push(...exemplosPeito);
 
 export const informacoesTesteKits = {
+  cpfsTestePeito: exemplosPeito.map(item => item.cpf),
   origemTeste: origemTesteKits,
   copiaTesteEm: copiaTesteKitsEm,
   participantesAdicionaisTeste: cenariosTesteAtendimento.length,
@@ -146,17 +162,32 @@ export async function alterarParticipanteTesteKit(id: string, body: unknown, mod
   });
 }
 
-export async function confirmarEntregaTesteKit(id: string, esperadoAtualizadoEm?: unknown, operador?: OperadorKit | null, recebedorTerceiro?: RecebedorTerceiro | null) {
+export async function confirmarEntregaTesteKit(id: string, esperadoAtualizadoEm?: unknown, operador?: OperadorKit | null, recebedorTerceiro?: RecebedorTerceiro | null, numeroPeito?: unknown) {
   return testeTransaction(async tx => {
-    const order = (await participantesAtuais(tx)).find(item => item.id === id);
+    const orders = await participantesAtuais(tx);
+    const order = orders.find(item => item.id === id);
     if (!order) throw new EntregaKitError('Participante de teste não encontrado.', 404);
     if (order.status !== 'APROVADO') throw new EntregaKitError('A entrega exige pagamento aprovado.', 409);
     if (order.kitEntregueEm) throw new EntregaKitError('KIT JÁ ENTREGUE. Atualize a consulta para conferir a baixa.', 409);
     if (esperadoAtualizadoEm !== order.atualizadoEm) throw new EntregaKitError('Dados ou titular alterados. Atualize a consulta antes de entregar o kit.', 409);
+    if (order.numeroPeitoNaEntrega) {
+      if (typeof numeroPeito !== 'number' || !Number.isInteger(numeroPeito) || numeroPeito < 1 || numeroPeito > 2147483647) {
+        throw new EntregaKitError('Informe um número de peito inteiro e positivo.', 400);
+      }
+      if (orders.some(item => item.numeroPeito === numeroPeito)) {
+        throw new EntregaKitError('Número de peito já utilizado. Escolha outro número.', 409);
+      }
+      await tx.$executeRaw`INSERT INTO atendimentos_kits_teste (id, dados, atualizado_em)
+        VALUES (${id}::uuid, jsonb_build_object('numeroPeito', ${numeroPeito}::integer), clock_timestamp())
+        ON CONFLICT (id) DO UPDATE SET dados = atendimentos_kits_teste.dados || EXCLUDED.dados,
+          atualizado_em = EXCLUDED.atualizado_em`;
+    } else if (numeroPeito !== undefined) {
+      throw new EntregaKitError('Esta inscrição já tem número de peito.', 400);
+    }
     const kitEntregueEm = new Date();
     await tx.entregaKitTeste.create({ data: { id, kitEntregueEm } });
     await registrarAprovacaoKit(tx, id, kitEntregueEm, operador, order, recebedorTerceiro);
-    return { id, kitEntregueEm, recebedorTerceiro: recebedorTerceiro ?? null };
+    return { id, kitEntregueEm, numeroPeito, recebedorTerceiro: recebedorTerceiro ?? null };
   });
 }
 
