@@ -4,6 +4,7 @@ import { v4 as uuid } from "uuid";
 import { mp } from "../config/mercadoPago.js";
 import { monitoramento, monitorarClienteMp } from './operationalMonitoring.js';
 import { deveConferirHistorico } from './paymentHistoryRules.js';
+import { eventoEncerradoParaPagamento } from './paymentEventCutoff.js';
 import { configuracaoConferenciaPagamento } from './paymentRecheckRules.js';
 import { config } from "../config/env.js";
 import { prisma } from "../config/db.js";
@@ -978,13 +979,16 @@ async function registrarPagamento(params: {
 }
 
 export async function reconciliarPedidoPendente(idPedido: string) {
-  const pedido = await prisma.pedido.findUnique({ where: { id: idPedido } });
+  const pedido = await prisma.pedido.findUnique({ where: { id: idPedido }, select: {
+    nomeEvento: true, status: true, criadoEm: true, referenciaExterna: true, idPreferencia: true,
+  } });
   if (!pedido || !pedido.referenciaExterna || !pedido.idPreferencia) return;
   // Uma tarefa persistida antes da aprovação não deve continuar consultando o provedor.
   if (pedido.status !== 'PENDENTE') {
     monitoramento.registrar('fila_ignorada|RECONCILIAR|pedido_finalizado', 0);
     return;
   }
+  if (await eventoEncerradoParaPagamento(pedido.nomeEvento)) return;
   const resultado = await verificarPagamentoPedido(idPedido);
   const atual = await prisma.pedido.findUnique({ where: { id: idPedido }, select: { status: true } });
   if (atual?.status === 'PENDENTE') {
@@ -997,10 +1001,11 @@ export async function reconciliarPedidoPendente(idPedido: string) {
 export async function conferirPagamentoHistorico(idPedido: string) {
   const pedido = await prisma.pedido.findUnique({ where: { id: idPedido }, select: {
     status: true, criadoEm: true, idPagamento: true, idPreferencia: true, referenciaExterna: true,
-    pagamentoVerificadoEm: true, resultadoVerificacaoPagamento: true,
+    nomeEvento: true, pagamentoVerificadoEm: true, resultadoVerificacaoPagamento: true,
   } });
   // Revalidar na execução: um webhook pode ter atualizado o pedido depois do enfileiramento.
-  if (!pedido || !deveConferirHistorico(pedido, Date.now(), configuracaoConferenciaPagamento().intervaloConferenciaMs)) {
+  if (!pedido || !deveConferirHistorico(pedido, Date.now(), configuracaoConferenciaPagamento().intervaloConferenciaMs)
+    || await eventoEncerradoParaPagamento(pedido.nomeEvento)) {
     monitoramento.registrar('fila_ignorada|CONFERIR|conferencia_desnecessaria', 0);
     return;
   }
@@ -1190,7 +1195,7 @@ export async function consultarPedidosPorCpf(cpf: string, email: string) {
   });
 
   for (const pedido of pedidos.filter(p => p.status === 'PENDENTE').slice(0, 10)) {
-    await solicitarReconciliacao(pedido.id);
+    await solicitarReconciliacao(pedido.id, pedido.nomeEvento);
   }
 
   const inicios = new Map(await Promise.all([...new Set(pedidos.map(p => p.nomeEvento))]

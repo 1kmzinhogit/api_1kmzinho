@@ -18,6 +18,12 @@ test('fila com PostgreSQL: migração, suspensão, retomada e revisões concorre
   const log = mock.method(console, 'error', () => {});
   try {
     await client.connect();
+    await client.query('CREATE TEMP TABLE catalogo_eventos (nome text, publicado jsonb, ultima_publicacao jsonb)');
+    await client.query(`INSERT INTO catalogo_eventos VALUES
+      ('Antiga', NULL, '{"modalidade":"PRESENCIAL","data":"2000-01-01"}'),
+      ('Virtual', '{"modalidade":"VIRTUAL","data":"2000-01-01"}', NULL),
+      ('Sem data', '{"modalidade":"PRESENCIAL"}', NULL),
+      ('Remarcada', '{"modalidade":"PRESENCIAL","data":"2099-01-01"}', '{"modalidade":"PRESENCIAL","data":"2000-01-01"}')`);
     const inicial = await readFile(new URL('../../prisma/migrations/20261206000000_fila_pagamentos/migration.sql', import.meta.url), 'utf8');
     await client.query(inicial.replace('CREATE TABLE IF NOT EXISTS fila_pagamentos', 'CREATE TEMP TABLE fila_pagamentos'));
     assert.equal((await client.query("SELECT relpersistence FROM pg_class WHERE oid='fila_pagamentos'::regclass")).rows[0].relpersistence, 't');
@@ -63,7 +69,10 @@ test('fila com PostgreSQL: migração, suspensão, retomada e revisões concorre
     await t.test('varredura automática e consulta de status não reativam suspensão', async () => {
       await enfileirarPagamento('PAGAMENTO', 'falha', adapter);
       await client.query("UPDATE fila_pagamentos SET tipo='RECONCILIAR',chave='RECONCILIAR:falha' WHERE chave='PAGAMENTO:falha'");
-      await solicitarReconciliacao('falha');
+      const { eventoEncerradoParaPagamento } = await import('./paymentEventCutoff.js');
+      assert.equal(await eventoEncerradoParaPagamento('Antiga'), true);
+      for (const nome of ['Virtual', 'Sem data', 'Remarcada']) assert.equal(await eventoEncerradoParaPagamento(nome), false);
+      await solicitarReconciliacao('falha', 'Remarcada');
       assert.ok((await linha('RECONCILIAR:falha')).suspenso_em);
       assert.equal(await executarTarefaPagamento(['RECONCILIAR'], async () => assert.fail('Suspensa não pode ser processada')), false);
     });

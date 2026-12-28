@@ -2,6 +2,7 @@ import { prisma } from '../config/db.js';
 import { enfileirarPagamento, executarTarefaPagamento } from './paymentQueue.js';
 import { processarWebhookPagamento, reconciliarPedidoPendente, processarComprovanteConfirmado, conferirPagamentoHistorico } from './paymentService.js';
 import { iniciarTarefaPeriodica } from './periodicTask.js';
+import { eventosEncerradosParaPagamento } from './paymentEventCutoff.js';
 import { configuracaoConferenciaPagamento, filtroConferenciaPagamentos } from './paymentRecheckRules.js';
 
 export function iniciarSincronizacaoPagamentos() {
@@ -22,7 +23,10 @@ export function iniciarSincronizacaoPagamentos() {
   let cursor: string | undefined;
   repetir(async () => {
     const pedidos = await prisma.pedido.findMany({
-      where: { status: 'PENDENTE', idPreferencia: { not: null }, criadoEm: { gte: new Date(Date.now() - 30 * 86400_000) } },
+      where: {
+        nomeEvento: { notIn: [...await eventosEncerradosParaPagamento()], mode: 'insensitive' },
+        status: 'PENDENTE', idPreferencia: { not: null }, criadoEm: { gte: new Date(Date.now() - 30 * 86400_000) },
+      },
       orderBy: { id: 'asc' }, take: 50, ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
       select: { id: true },
     });
@@ -34,7 +38,10 @@ export function iniciarSincronizacaoPagamentos() {
   let cursorHistorico: string | undefined;
   repetir(async () => {
     const pedidos = await prisma.pedido.findMany({
-      where: filtroConferenciaPagamentos(new Date(), conferencia.intervaloConferenciaMs),
+      where: {
+        ...filtroConferenciaPagamentos(new Date(), conferencia.intervaloConferenciaMs),
+        nomeEvento: { notIn: [...await eventosEncerradosParaPagamento()], mode: 'insensitive' },
+      },
       orderBy: { id: 'asc' }, take: 10, ...(cursorHistorico ? { cursor: { id: cursorHistorico }, skip: 1 } : {}),
       select: { id: true },
     });

@@ -14,7 +14,10 @@ process.env.ADMIN_AUTH_ENABLED = 'true';
 global.prismaGlobal = {
   pedido: { findUnique: async () => { throw new Error('Leitura não simulada'); }, updateMany: async () => ({ count: 1 }) },
   $executeRaw: async () => { throw new Error('Escrita não simulada'); },
-  $queryRaw: async () => { throw new Error('Consulta não simulada'); },
+  $queryRaw: async (sql: TemplateStringsArray) => {
+    if (sql.join('').includes('FROM catalogo_eventos')) return [{ nome: 'prova encerrada' }];
+    throw new Error('Consulta não simulada');
+  },
   $transaction: async () => { throw new Error('Transação não simulada'); },
 } as unknown as import('@prisma/client').PrismaClient;
 const { prisma } = await import('../config/db.js');
@@ -30,6 +33,34 @@ afterEach(() => mock.restoreAll());
 const idPedido = '11111111-1111-4111-8111-111111111111';
 const pedidoBase = { id: idPedido, referenciaExterna: idPedido, status: 'PENDENTE', idPagamento: null, idPreferencia: 'preference-1', nomeEvento: 'Corrida', lote: 'Lote 1', total: 35.3, codigoCupom: null, numeroInscricao: null, criadoEm: new Date() };
 const pagamentoBase = { id: 123, external_reference: idPedido, status: 'approved', transaction_amount: 35.3, currency_id: 'BRL', collector_id: 456 };
+
+test('corridas encerradas dispensam as duas filas e a recuperação pelo status público', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-18T03:00:00Z') });
+  const pedido = { ...pedidoBase, idPagamento: '123', pagamentoVerificadoEm: null };
+  mock.method(prisma.pedido, 'findUnique', async () => pedido);
+  const enqueue = mock.method(prisma, '$executeRaw', async () => 1);
+  const get = mock.method(Payment.prototype, 'get', async () => assert.fail('Consulta indevida'));
+  const search = mock.method(Payment.prototype, 'search', async () => assert.fail('Busca indevida'));
+  for (const nomeEvento of ['KM Solidário', 'KM SOLIDARIO', 'Prova Encerrada']) {
+    pedido.nomeEvento = nomeEvento;
+    pedido.status = 'PENDENTE';
+    assert.equal(await reconciliarPedidoPendente(idPedido), undefined);
+    const { state, res } = resposta();
+    await consultarStatusPagamento({ query: { referencia: idPedido } } as unknown as Request, res);
+    assert.deepEqual(state.body, { status: 'PENDENTE' });
+    pedido.status = 'APROVADO';
+    await conferirPagamentoHistorico(idPedido);
+  }
+  assert.equal(get.mock.callCount() + search.mock.callCount() + enqueue.mock.callCount(), 0);
+});
+
+test('corte na meia-noite de Brasília invalida o cache do dia anterior', async t => {
+  const { eventoEncerradoParaPagamento } = await import('./paymentEventCutoff.js');
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-18T02:59:59Z') });
+  assert.equal(await eventoEncerradoParaPagamento('KM Solidário'), false);
+  t.mock.timers.tick(1000);
+  assert.equal(await eventoEncerradoParaPagamento('KM Solidário'), true);
+});
 
 test('tarefa pendente antiga encerra sem consultar Mercado Pago após aprovação ou cancelamento', async () => {
   let status = 'APROVADO';

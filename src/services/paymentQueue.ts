@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { eventoEncerradoParaPagamento } from './paymentEventCutoff.js';
 import type { Prisma } from '@prisma/client';
 import { prisma } from '../config/db.js';
 import { atrasoNovaTentativa } from './paymentSyncRules.js';
@@ -21,7 +22,8 @@ export async function enfileirarPagamento(tipo: TipoTarefaPagamento, recurso: st
   }
 }
 
-export async function solicitarReconciliacao(idPedido: string) {
+export async function solicitarReconciliacao(idPedido: string, nomeEvento: string) {
+  if (await eventoEncerradoParaPagamento(nomeEvento)) return;
   const chave = `RECONCILIAR:${idPedido}`;
   await prisma.$executeRaw`INSERT INTO fila_pagamentos (chave, tipo, recurso) VALUES (${chave}, 'RECONCILIAR', ${idPedido})
     ON CONFLICT (chave) DO UPDATE SET disponivel_em = LEAST(fila_pagamentos.disponivel_em, NOW() + INTERVAL '10 seconds')`;
