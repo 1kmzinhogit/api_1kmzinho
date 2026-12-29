@@ -1,3 +1,4 @@
+import { resumirEquipes } from "./teamSummary.js";
 import { prisma } from "../config/db.js";
 import { obterDataPagamento } from "./paymentSyncRules.js";
 
@@ -15,7 +16,7 @@ export async function gerarExcelKits(nomeEvento: string): Promise<Buffer> {
   const cabecalhos = [
     "Nº inscrição", "Nome completo", "CPF", "E-mail", "Contato", "Equipe",
     "Evento", "Distância", "Kit/lote", "Categoria", "Tamanho da camisa",
-    "Cor da camisa", "Itens", "Valor da inscrição", "Total pago", "Pedido criado em", "Pagamento aprovado em", "Data do pagamento estimada", "Número de peito",
+    "Cor da camisa", "Itens", "Valor da inscrição", "Total pago", "Pedido criado em", "Pagamento aprovado em", "Data do pagamento estimada", "Número de peito", "Equipe agrupada",
   ];
   const linhas = pedidos.map((pedido) => [
     pedido.numeroInscricao ?? "",
@@ -39,6 +40,48 @@ export async function gerarExcelKits(nomeEvento: string): Promise<Buffer> {
     pedido.numeroPeito ?? (pedido.modoNumeroPeito === 'INSCRICAO' ? pedido.numeroInscricao ?? '' : ''),
   ]);
 
+  return montarExcel(nomeEvento, pedidos, { cabecalhos, linhas });
+}
+
+type Valor = string | number | null | undefined;
+
+function aba(nome: string, titulos: string[], linhas: Valor[][], larguras: number[] = []) {
+  return `<Worksheet ss:Name="${nome}">
+  <Table>
+   ${larguras.map(l => `<Column ss:Width="${l}"/>`).join("")}
+   <Row>${titulos.map(t => celula(t, "String", "Header")).join("")}</Row>
+   ${linhas.map(linha => `<Row>${linha.map((valor, i) =>
+     celula(valor, typeof valor === "number" ? "Number" : "String",
+       nome === "Participantes" && (i === 13 || i === 14) ? "Currency" : undefined)
+   ).join("")}</Row>`).join("\n")}
+  </Table>
+  <AutoFilter xmlns="urn:schemas-microsoft-com:office:excel" x:Range="R1C1:R${linhas.length + 1}C${titulos.length}"/>
+ </Worksheet>`;
+}
+
+export function montarExcel(
+  evento: string,
+  pedidos: { equipe: string; distancia: string }[],
+  participantes?: { cabecalhos: string[]; linhas: Valor[][] },
+) {
+  if (!pedidos.length) throw new Error("Nenhum pedido aprovado encontrado para este evento.");
+  const { grupos, equipeDe } = resumirEquipes(pedidos);
+  const abas = [];
+  if (participantes) {
+    participantes.linhas.forEach((linha, i) => linha.push(equipeDe(pedidos[i].equipe)));
+    abas.push(aba("Participantes", participantes.cabecalhos, participantes.linhas));
+  }
+  abas.push(aba("Resumo por equipe", ["Evento", "Assessoria / Equipe", "Inscritos", "Inscrições aprovadas por equipe", "Por distância", "Grafias"],
+    grupos.map(g => [evento, g.nome, g.total,
+      g.chave ? "█".repeat(Math.max(1, Math.round(25 * g.total / grupos[0].total))) : "",
+      [...g.distancias].sort(([a], [b]) => a.localeCompare(b, "pt-BR", { numeric: true }))
+        .map(([d, n]) => `${d}: ${n}`).join(" | "), g.grafias.size]),
+    [180, 190, 75, 250, 220, 65]));
+  abas.push(aba("Grafias", ["Equipe agrupada", "Grafia informada", "Inscrições aprovadas"],
+    grupos.flatMap(g => [...g.grafias].sort(([a], [b]) => a.localeCompare(b, "pt-BR"))
+      .map(([nome, n]) => [g.nome, nome || "(em branco)", n])),
+    [200, 200, 125]));
+
   const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <?mso-application progid="Excel.Sheet"?>
 <Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet"
@@ -48,15 +91,7 @@ export async function gerarExcelKits(nomeEvento: string): Promise<Buffer> {
   <Style ss:ID="Header"><Font ss:Bold="1" ss:Color="#FFFFFF"/><Interior ss:Color="#16446F" ss:Pattern="Solid"/></Style>
   <Style ss:ID="Currency"><NumberFormat ss:Format="&quot;R$&quot; #,##0.00"/></Style>
  </Styles>
- <Worksheet ss:Name="Participantes">
-  <Table>
-   <Row>${cabecalhos.map((valor) => celula(valor, "String", "Header")).join("")}</Row>
-   ${linhas.map((linha) => `<Row>${linha.map((valor, indice) =>
-     celula(valor, typeof valor === "number" ? "Number" : "String", indice === 13 || indice === 14 ? "Currency" : undefined)
-   ).join("")}</Row>`).join("\n")}
-  </Table>
-  <AutoFilter xmlns="urn:schemas-microsoft-com:office:excel" x:Range="R1C1:R${linhas.length + 1}C19"/>
- </Worksheet>
+ ${abas.join("\n")}
 </Workbook>`;
 
   return Buffer.from(xml, "utf8");

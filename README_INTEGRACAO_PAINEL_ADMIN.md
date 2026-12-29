@@ -469,3 +469,17 @@ qualquer um desses campos.
 - Exibir valores com `Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" })`.
 - Tratar `401` redirecionando para a tela de login.
 - Não exibir tokens ou credenciais no navegador.
+
+## Resumo de assessorias e equipes por evento
+
+Usar a sessão do painel e codificar o nome do evento com `encodeURIComponent`.
+
+- `GET /admin/relatorios/:nomeEvento/equipes?formato=pdf` baixa o ranking com gráfico de barras.
+- `GET /admin/relatorios/:nomeEvento/equipes` baixa o Excel com resumo e grafias, sem dados individuais.
+- `GET /admin/relatorios/:nomeEvento/excel` inclui essas abas e a coluna Equipe agrupada na lista de participantes.
+
+Cada pedido aprovado conta uma inscrição. Sem pedidos aprovados, a API retorna 404.
+O ranking usa o campo equipe para assessorias e equipes. O relatório ignora diferenças de caixa,
+acentos, espaços, pontos e hífens. Aproxima uma edição a partir de cinco caracteres e duas a partir
+de dez. Números distintos permanecem separados. A aba Grafias permite conferir agrupamentos
+automáticos. Os cadastros originais permanecem intactos.

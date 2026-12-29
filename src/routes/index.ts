@@ -21,6 +21,7 @@ import { cadastrarEventoLotes } from "../controllers/eventoAdminController.js";
 import {
   pesquisarParticipantesRelatorio,
   relatorioExcelPorEvento,
+  relatorioEquipes,
   relatorioPDFIndividual,
   relatorioPorEvento,
   relatorioPorLote,
@@ -49,6 +50,7 @@ router.get("/health", (_req, res) => {
   res.setHeader('X-Process-Layout', res.app.locals.processLayout ?? 'standalone');
   res.setHeader('X-Payment-Delivery-Check', 'required');
   res.setHeader('X-Operational-Monitoring', 'v1');
+  res.setHeader('X-Team-Reports', 'v1');
   return res.status(200).json({ ok: true });
 });
 
@@ -106,6 +108,7 @@ router.get("/admin/cupons/corridas", listarCorridasCuponsAdmin);
 router.post("/admin/cupons", salvarCupomAdmin);
 router.patch("/admin/cupons/:id/ativo", alterarStatusCupomAdmin);
 router.get("/admin/relatorios/:nomeEvento/excel", relatorioExcelPorEvento);
+router.get("/admin/relatorios/:nomeEvento/equipes", relatorioEquipes);
 router.get("/admin/relatorios/:nomeEvento/participantes", pesquisarParticipantesRelatorio);
 router.get("/admin/relatorios/:nomeEvento/participantes/:idPedido/pdf", relatorioPDFIndividual);
 router.get("/pedidos/consulta", consultarPorCpf);

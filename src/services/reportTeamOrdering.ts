@@ -1,6 +1,6 @@
 type PedidoComEquipe = { equipe?: string | null };
 
-function chaveEquipe(equipe: string): string {
+export function chaveEquipe(equipe: string): string {
   return equipe.normalize("NFD").replace(/[\u0300-\u036f]/g, "")
     .toLocaleLowerCase("pt-BR").replace(/\s+/g, "");
 }
@@ -9,7 +9,7 @@ function comparar(a: string, b: string): number {
   return a.localeCompare(b, "pt-BR") || (a < b ? -1 : a > b ? 1 : 0);
 }
 
-function equipesSimilares(a: string, b: string): boolean {
+export function equipesSimilares(a: string, b: string): boolean {
   if (a === b) return true;
   // Nomes curtos não recebem aproximação para evitar associações excessivas.
   if (Math.min(a.length, b.length) < 5) return false;

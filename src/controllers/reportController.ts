@@ -5,7 +5,9 @@ import {
   gerarPDFKits,
   gerarPDFKitsPorLote,
 } from "../services/pdfService.js";
-import { gerarExcelKits } from "../services/excelService.js";
+import { gerarExcelKits, montarExcel } from "../services/excelService.js";
+import { gerarPDFEquipes } from "../services/teamSummaryPdf.js";
+import { prisma } from "../config/db.js";
 
 export async function relatorioPorEvento(req: Request, res: Response) {
   try {
@@ -67,9 +69,27 @@ export async function relatorioPorLote(req: Request, res: Response) {
   }
 }
 
+export async function relatorioEquipes(req: Request, res: Response) {
+  try {
+    const nomeEvento = String(req.params.nomeEvento ?? "");
+    if (!nomeEvento) return res.status(400).json({ erro: "Nome do evento é obrigatório." });
+    const pedidos = await prisma.pedido.findMany({
+      where: { nomeEvento, status: "APROVADO" },
+      select: { equipe: true, distancia: true },
+    });
+    if (!pedidos.length) return res.status(404).json({ erro: "Nenhum pedido aprovado encontrado para este evento." });
+    const pdf = req.query.formato === "pdf";
+    const buffer = pdf ? await gerarPDFEquipes(nomeEvento, pedidos) : montarExcel(nomeEvento, pedidos);
+    return res.attachment(`equipes-${nomeArquivo(nomeEvento)}.${pdf ? "pdf" : "xls"}`).send(buffer);
+  } catch (error) {
+    console.error("Erro ao gerar resumo de equipes", error);
+    return res.status(500).json({ erro: "Erro ao gerar resumo de equipes." });
+  }
+}
+
 export async function relatorioExcelPorEvento(req: Request, res: Response) {
   try {
-    const nomeEvento = decodeURIComponent(String(req.params.nomeEvento ?? ""));
+    const nomeEvento = String(req.params.nomeEvento ?? "");
     if (!nomeEvento) return res.status(400).json({ erro: "Nome do evento é obrigatório." });
 
     const buffer = await gerarExcelKits(nomeEvento);
