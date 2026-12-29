@@ -1,3 +1,4 @@
+import { ajustesEvento } from "./teamRules.js";
 import { resumirEquipes } from "./teamSummary.js";
 import { prisma } from "../config/db.js";
 import { obterDataPagamento } from "./paymentSyncRules.js";
@@ -40,12 +41,12 @@ export async function gerarExcelKits(nomeEvento: string): Promise<Buffer> {
     pedido.numeroPeito ?? (pedido.modoNumeroPeito === 'INSCRICAO' ? pedido.numeroInscricao ?? '' : ''),
   ]);
 
-  return montarExcel(nomeEvento, pedidos, { cabecalhos, linhas });
+  return montarExcel(nomeEvento, pedidos, { cabecalhos, linhas }, await ajustesEvento(nomeEvento));
 }
 
 type Valor = string | number | null | undefined;
 
-function aba(nome: string, titulos: string[], linhas: Valor[][], larguras: number[] = []) {
+export function aba(nome: string, titulos: string[], linhas: Valor[][], larguras: number[] = []) {
   return `<Worksheet ss:Name="${nome}">
   <Table>
    ${larguras.map(l => `<Column ss:Width="${l}"/>`).join("")}
@@ -61,27 +62,32 @@ function aba(nome: string, titulos: string[], linhas: Valor[][], larguras: numbe
 
 export function montarExcel(
   evento: string,
-  pedidos: { equipe: string; distancia: string }[],
+  pedidos: { equipe: string; distancia: string; kitEntregueEm?: Date | null }[],
   participantes?: { cabecalhos: string[]; linhas: Valor[][] },
+  ajustes = new Map<string, string>(),
 ) {
   if (!pedidos.length) throw new Error("Nenhum pedido aprovado encontrado para este evento.");
-  const { grupos, equipeDe } = resumirEquipes(pedidos);
+  const { grupos, equipeDe } = resumirEquipes(pedidos, ajustes);
   const abas = [];
   if (participantes) {
     participantes.linhas.forEach((linha, i) => linha.push(equipeDe(pedidos[i].equipe)));
     abas.push(aba("Participantes", participantes.cabecalhos, participantes.linhas));
   }
-  abas.push(aba("Resumo por equipe", ["Evento", "Assessoria / Equipe", "Inscritos", "Inscrições aprovadas por equipe", "Por distância", "Grafias"],
+  abas.push(aba("Resumo por equipe", ["Evento", "Assessoria / Equipe", "Inscritos", "Inscrições aprovadas por equipe", "Por distância", "Grafias", "Retirados", "Pendentes"],
     grupos.map(g => [evento, g.nome, g.total,
       g.chave ? "█".repeat(Math.max(1, Math.round(25 * g.total / grupos[0].total))) : "",
       [...g.distancias].sort(([a], [b]) => a.localeCompare(b, "pt-BR", { numeric: true }))
-        .map(([d, n]) => `${d}: ${n}`).join(" | "), g.grafias.size]),
-    [180, 190, 75, 250, 220, 65]));
+        .map(([d, n]) => `${d}: ${n}`).join(" | "), g.grafias.size, g.retirados, g.total - g.retirados]),
+    [180, 190, 75, 250, 220, 65, 75, 75]));
   abas.push(aba("Grafias", ["Equipe agrupada", "Grafia informada", "Inscrições aprovadas"],
     grupos.flatMap(g => [...g.grafias].sort(([a], [b]) => a.localeCompare(b, "pt-BR"))
       .map(([nome, n]) => [g.nome, nome || "(em branco)", n])),
     [200, 200, 125]));
 
+  return planilha(abas);
+}
+
+export function planilha(abas: string[]) {
   const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <?mso-application progid="Excel.Sheet"?>
 <Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet"

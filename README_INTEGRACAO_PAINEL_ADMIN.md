@@ -483,3 +483,10 @@ O ranking usa o campo equipe para assessorias e equipes. O relatório ignora dif
 acentos, espaços, pontos e hífens. Aproxima uma edição a partir de cinco caracteres e duas a partir
 de dez. Números distintos permanecem separados. A aba Grafias permite conferir agrupamentos
 automáticos. Os cadastros originais permanecem intactos.
+
+### Equipes individuais e ajustes
+
+- `GET /admin/relatorios/:nomeEvento/equipes?formato=json` lista equipes, grafias, inscritos, retirados e pendentes de todo o evento.
+- `GET /admin/relatorios/:nomeEvento/equipes?formato=pdf&equipe=...` baixa a relação de atletas do grupo. Use `formato=xls` para Excel e codifique o nome exato retornado no JSON.
+- `PATCH /admin/relatorios/:nomeEvento/equipes` recebe `{"grafia":"Nome informado","destino":"Equipe escolhida"}`. O ajuste vale para uma grafia de um evento. Envie `destino: null` para restaurar a classificação automática.
+- `GET /catalogo/equipes?nomeEvento=...&busca=...` sugere até oito nomes recorrentes em eventos com lote ativo. Exige pelo menos dois caracteres de busca e três inscrições aprovadas por nome. O preenchimento continua livre.

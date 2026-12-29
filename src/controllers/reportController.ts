@@ -1,3 +1,6 @@
+import { ajustesEvento } from "../services/teamRules.js";
+import { resumirEquipes } from "../services/teamSummary.js";
+import { listaEquipe } from "../services/teamRoster.js";
 import { type Request, type Response } from "express";
 import {
   buscarParticipantesRelatorio,
@@ -73,13 +76,36 @@ export async function relatorioEquipes(req: Request, res: Response) {
   try {
     const nomeEvento = String(req.params.nomeEvento ?? "");
     if (!nomeEvento) return res.status(400).json({ erro: "Nome do evento é obrigatório." });
-    const pedidos = await prisma.pedido.findMany({
-      where: { nomeEvento, status: "APROVADO" },
-      select: { equipe: true, distancia: true },
-    });
-    if (!pedidos.length) return res.status(404).json({ erro: "Nenhum pedido aprovado encontrado para este evento." });
+    const individual = req.query.equipe;
+    if (individual !== undefined && (typeof individual !== "string" || !individual.trim())) {
+      return res.status(400).json({ erro: "Selecione uma equipe." });
+    }
+    res.set("Cache-Control", "private, no-store");
+    const where = { nomeEvento, status: "APROVADO" as const };
+    const [pedidos, ajustes] = await Promise.all([
+      prisma.pedido.findMany({ where, select: { equipe: true, distancia: true, kitEntregueEm: true } }),
+      ajustesEvento(nomeEvento),
+    ]);
     const pdf = req.query.formato === "pdf";
-    const buffer = pdf ? await gerarPDFEquipes(nomeEvento, pedidos) : montarExcel(nomeEvento, pedidos);
+    if (individual || req.query.formato === "json") {
+      const { grupos, equipeDe } = resumirEquipes(pedidos, ajustes);
+      if (!individual) return res.json(grupos.map(g => ({
+        nome: g.nome, total: g.total, retirados: g.retirados, pendentes: g.total - g.retirados,
+        semEquipe: !g.chave,
+        grafias: [...g.grafias].map(([nome, total]) => ({ nome, total, manual: ajustes.has(nome) })),
+      })));
+      const grafias = [...new Set(pedidos.filter(p => equipeDe(p.equipe) === individual).map(p => p.equipe))];
+      if (!grafias.length) return res.status(404).json({ erro: "Equipe não encontrada neste evento." });
+      const atletas = await prisma.pedido.findMany({
+        where: { ...where, equipe: { in: grafias } }, orderBy: [{ nomePessoa: "asc" }, { id: "asc" }],
+        select: { nomePessoa: true, distancia: true, categoria: true, numeroCamisa: true,
+          numeroPeito: true, modoNumeroPeito: true, numeroInscricao: true, kitEntregueEm: true },
+      });
+      const arquivo = await listaEquipe(nomeEvento, individual, atletas, pdf);
+      return res.attachment(`equipe-${nomeArquivo(individual)}.${pdf ? "pdf" : "xls"}`).send(arquivo);
+    }
+    if (!pedidos.length) return res.status(404).json({ erro: "Nenhum pedido aprovado encontrado para este evento." });
+    const buffer = pdf ? await gerarPDFEquipes(nomeEvento, pedidos, ajustes) : montarExcel(nomeEvento, pedidos, undefined, ajustes);
     return res.attachment(`equipes-${nomeArquivo(nomeEvento)}.${pdf ? "pdf" : "xls"}`).send(buffer);
   } catch (error) {
     console.error("Erro ao gerar resumo de equipes", error);

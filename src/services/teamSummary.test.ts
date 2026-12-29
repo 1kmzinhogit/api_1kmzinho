@@ -53,3 +53,43 @@ test("PDF pagina o ranking e aceita evento sem equipes", async () => {
     assert.equal(pdf.toString("latin1").match(/\/Type \/Page\b/g)?.length, paginas);
   }
 });
+
+import { sugestoesPublicas } from "./teamRules.js";
+import { listaEquipe } from "./teamRoster.js";
+
+test("ajustes unem e separam grafias por evento sem mudar os pedidos", () => {
+  const pedidos = [
+    { ...inscricao("Montanhas"), kitEntregueEm: new Date() },
+    inscricao("Montanhass"), inscricao("Serra"), inscricao(""),
+  ];
+  const ajustes = new Map([["Montanhass", "Outra"], ["Serra", "Montanhas"]]);
+  const resumo = resumirEquipes(pedidos, ajustes);
+  assert.deepEqual(resumo.grupos.map(g => [g.nome, g.total, g.retirados]),
+    [["Montanhas", 2, 1], ["Outra", 1, 0], ["Sem equipe", 1, 0]]);
+  assert.equal(resumo.equipeDe(" Serra "), "Montanhas");
+  assert.equal(resumirEquipes(pedidos).equipeDe("Serra"), "Serra");
+  assert.equal(resumirEquipes(pedidos).equipeDe("Montanhass"), "Montanhas");
+  const arquivo = montarExcel("Corrida", pedidos, undefined, ajustes).toString();
+  assert.match(arquivo, /Outra/);
+  assert.match(arquivo, /Pendentes/);
+});
+
+test("sugestões limitam nomes raros, dados de contato e documentos", () => {
+  const nomes = ["Pés Livres", "PÉS LIVRES", "Pes Livres", "Pessoal", "Pessoal",
+    ...Array(3).fill(["Pes 12345678901", "pes@teste.com", "Pes.com", "Pes 99 1234 5678"]).flat()];
+  assert.deepEqual(sugestoesPublicas(nomes, "pes"), ["Pés Livres"]);
+  assert.deepEqual(sugestoesPublicas(nomes, "P"), []);
+});
+
+test("lista individual traz números de peito, situação e paginação", async () => {
+  const atletas = Array.from({ length: 38 }, (_, i) => ({
+    nomePessoa: "Atleta & " + i, distancia: "5KM", categoria: "FEMININO", numeroCamisa: "P",
+    numeroPeito: i === 0 ? 801 : null, numeroInscricao: 900 + i, modoNumeroPeito: "INSCRICAO",
+    kitEntregueEm: i === 0 ? new Date() : null,
+  }));
+  const xml = (await listaEquipe("Prova", "Serra", atletas, false)).toString();
+  for (const valor of ["Atleta &amp; 0", ">801<", ">901<", "Retirado", "Pendente", ">37<"]) assert.ok(xml.includes(valor));
+  assert.ok(!xml.includes(">900<"));
+  const pdf = await listaEquipe("Prova", "Serra", atletas, true);
+  assert.ok((pdf.toString("latin1").match(/\/Type \/Page\b/g)?.length ?? 0) > 1);
+});

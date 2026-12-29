@@ -1,12 +1,11 @@
 import { chaveEquipe, equipesSimilares } from "./reportTeamOrdering.js";
 
-type Inscricao = { equipe: string | null; distancia: string };
+export type Inscricao = { equipe: string | null; distancia: string; kitEntregueEm?: Date | null };
 type Grupo = {
   chave: string;
   nome: string;
   total: number;
   grafias: Map<string, number>;
-  distancias: Map<string, number>;
 };
 
 const ausentes = new Set(["", "semequipe", "semassessoria", "avulso", "avulsa", "individual", "nenhuma", "nenhum", "naoinformado", "n/a", "null", "undefined"]);
@@ -42,19 +41,18 @@ function dadosComparacao(nome: string) {
   return { chave, faixa: `${sufixo}:${numeros}` };
 }
 
-export function resumirEquipes(pedidos: readonly Inscricao[]) {
+function automatico(pedidos: readonly Inscricao[]) {
   const exatos = new Map<string, Grupo>();
   for (const pedido of pedidos) {
-    const grafia = (pedido.equipe ?? "").trim().replace(/\s+/g, " ");
+    const grafia = limparGrafia(pedido.equipe);
     const chave = normalizar(grafia);
     let grupo = exatos.get(chave);
     if (!grupo) {
-      grupo = { chave, nome: "", total: 0, grafias: new Map(), distancias: new Map() };
+      grupo = { chave, nome: "", total: 0, grafias: new Map() };
       exatos.set(chave, grupo);
     }
     grupo.total++;
     somar(grupo.grafias, grafia);
-    somar(grupo.distancias, pedido.distancia.trim().toUpperCase().replace(/(\d)\s+KM$/, "$1KM") || "Não informada");
   }
   const grupos: Grupo[] = [];
   const representantes = new Map<string, { chave: string; grupo: Grupo }[]>();
@@ -78,12 +76,32 @@ export function resumirEquipes(pedidos: readonly Inscricao[]) {
     const destino = candidatos[0].grupo;
     destino.total += grupo.total;
     for (const [nome, n] of grupo.grafias) somar(destino.grafias, nome, n);
-    for (const [distancia, n] of grupo.distancias) somar(destino.distancias, distancia, n);
+
     porChave.set(grupo.chave, destino);
   }
   for (const grupo of grupos) identificar(grupo);
-  return {
-    grupos: grupos.sort(prioridade),
-    equipeDe: (nome: string) => porChave.get(normalizar(nome))?.nome ?? "Sem equipe",
-  };
+  return (nome: string) => porChave.get(normalizar(nome))?.nome ?? "Sem equipe";
+}
+
+export const limparGrafia = (nome: string | null) => (nome ?? "").trim().replace(/\s+/g, " ");
+export const temEquipe = (nome: string) => Boolean(normalizar(nome));
+
+export function resumirEquipes(pedidos: readonly Inscricao[], ajustes = new Map<string, string>()) {
+  const sugerir = automatico(pedidos.filter(p => !ajustes.has(limparGrafia(p.equipe))));
+  const equipeDe = (nome: string) => ajustes.get(limparGrafia(nome)) ?? sugerir(nome);
+  const finais = new Map<string, Grupo & { retirados: number; distancias: Map<string, number> }>();
+  for (const pedido of pedidos) {
+    const grafia = limparGrafia(pedido.equipe);
+    const nome = equipeDe(grafia);
+    let grupo = finais.get(nome);
+    if (!grupo) {
+      grupo = { chave: normalizar(nome), nome, total: 0, retirados: 0, grafias: new Map(), distancias: new Map() };
+      finais.set(nome, grupo);
+    }
+    grupo.total++;
+    if (pedido.kitEntregueEm) grupo.retirados++;
+    somar(grupo.grafias, grafia);
+    somar(grupo.distancias, pedido.distancia.trim().toUpperCase().replace(/(\d)\s+KM$/, "$1KM") || "Não informada");
+  }
+  return { grupos: [...finais.values()].sort(prioridade), equipeDe };
 }

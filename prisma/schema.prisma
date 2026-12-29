@@ -259,3 +259,12 @@ model PrecoLote {
   @@unique([idConfigLote, categoria], name: "configLote_categoria")
   @@map("precos_lote")
 }
+
+model AgrupamentoEquipe {
+  nomeEvento String @map("nome_evento")
+  grafia     String
+  destino    String
+
+  @@id([nomeEvento, grafia])
+  @@map("agrupamentos_equipes")
+}

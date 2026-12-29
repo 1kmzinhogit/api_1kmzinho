@@ -1,3 +1,4 @@
+import { ajustarEquipe, sugerirEquipes } from "../controllers/teamController.js";
 import { obterPedidoAdmin, excluirPedidoTesteAdmin, verificarPagamentoAdmin } from "../controllers/adminPedidoController.js";
 import { baixarKitAdmin, comprovanteKitAdmin, eventosEntregaKitAdmin, reiniciarEntregaTesteAdmin } from "../controllers/kitDeliveryController.js";
 import { editarKitAdmin, repassarInscricaoAdmin } from '../controllers/orderManagementController.js';
@@ -50,11 +51,12 @@ router.get("/health", (_req, res) => {
   res.setHeader('X-Process-Layout', res.app.locals.processLayout ?? 'standalone');
   res.setHeader('X-Payment-Delivery-Check', 'required');
   res.setHeader('X-Operational-Monitoring', 'v1');
-  res.setHeader('X-Team-Reports', 'v1');
+  res.setHeader('X-Team-Reports', 'v2');
   return res.status(200).json({ ok: true });
 });
 
 // Pagamento
+router.get("/catalogo/equipes", sugerirEquipes);
 router.post("/checkout", checkout);
 router.post("/cupons/validar", validarCupomCheckout);
 router.get("/lotes/status", listarStatusLotes);
@@ -109,6 +111,7 @@ router.post("/admin/cupons", salvarCupomAdmin);
 router.patch("/admin/cupons/:id/ativo", alterarStatusCupomAdmin);
 router.get("/admin/relatorios/:nomeEvento/excel", relatorioExcelPorEvento);
 router.get("/admin/relatorios/:nomeEvento/equipes", relatorioEquipes);
+router.patch("/admin/relatorios/:nomeEvento/equipes", exigirSessaoAdmin, ajustarEquipe);
 router.get("/admin/relatorios/:nomeEvento/participantes", pesquisarParticipantesRelatorio);
 router.get("/admin/relatorios/:nomeEvento/participantes/:idPedido/pdf", relatorioPDFIndividual);
 router.get("/pedidos/consulta", consultarPorCpf);

@@ -1,8 +1,8 @@
 import PDFDocument from "pdfkit";
 import { resumirEquipes } from "./teamSummary.js";
 
-export function gerarPDFEquipes(evento: string, pedidos: { equipe: string; distancia: string }[]): Promise<Buffer> {
-  const { grupos } = resumirEquipes(pedidos);
+export function gerarPDFEquipes(evento: string, pedidos: { equipe: string; distancia: string; kitEntregueEm?: Date | null }[], ajustes = new Map<string, string>()): Promise<Buffer> {
+  const { grupos } = resumirEquipes(pedidos, ajustes);
   const ranking = grupos.filter(g => g.chave);
   const semEquipe = grupos.find(g => !g.chave)?.total ?? 0;
   const porPagina = 16;
@@ -36,14 +36,16 @@ export function gerarPDFEquipes(evento: string, pedidos: { equipe: string; dista
         texto(String(valor), x + 12, 157, 145, 20, azul, true);
       });
       texto("ASSESSORIA / EQUIPE", 36, 212, 250, 10, cinza, true);
-      texto("INSCRITOS", 450, 212, 109, 10, cinza, true, "right");
+      texto("RETIRADOS    PENDENTES    TOTAL", 340, 212, 219, 10, cinza, true, "right");
       if (!ranking.length) texto("Nenhuma equipe informada.", 36, 246, 500, 12);
       const inicio = p * porPagina;
       ranking.slice(inicio, inicio + porPagina).forEach((g, i) => {
         const y = 235 + i * 33;
         texto(g.nome, 36, y, 210, 11, azul, true);
-        doc.rect(257, y, 246, 12).fill("#EAF0F3");
-        doc.rect(257, y, 246 * g.total / ranking[0].total, 12).fill(verde);
+        doc.rect(257, y, 109, 12).fill("#EAF0F3");
+        doc.rect(257, y, 109 * g.total / ranking[0].total, 12).fill(verde);
+        texto(String(g.retirados), 372, y, 50, 11, cinza, false, "right");
+        texto(String(g.total - g.retirados), 450, y, 47, 11, cinza, false, "right");
         texto(String(g.total), 505, y, 54, 11, azul, true, "right");
       });
       doc.rect(36, 779, 523, 1).fill("#D0DFE5");
