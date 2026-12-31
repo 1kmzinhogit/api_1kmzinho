@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { Prisma } from '@prisma/client';
 import { prisma } from '../config/db.js';
-import { validateCatalogConfig, resolveCatalogDistance, catalogLotName, catalogQuotaAvailability, type CatalogConfig, type CatalogMedia, type CatalogEvent, type CatalogCategory } from '../catalog/catalogRules.js';
+import { validateCatalogConfig, resolveCatalogDistance, catalogLotName, catalogQuotaAvailability, type CatalogConfig, type CatalogLot, type CatalogMedia, type CatalogEvent, type CatalogCategory } from '../catalog/catalogRules.js';
 import { MAX_MEDIA_BYTES, optimizeCatalogImage } from './catalogMedia.js';
 import { confirmCatalogRemoval } from '../catalog/eventManagementRules.js';
 
@@ -85,6 +85,15 @@ export async function saveCatalogEvent(input: unknown, id?: string, expectedVers
     return mapEvent(rows[0]);
   });
 }
+export function catalogPriceUpsert(idConfigLote: string, { categoria, valor, ativo }: CatalogLot['precos'][number]): Prisma.PrecoLoteUpsertArgs {
+  // As cotas ficam no JSON do catálogo e não são colunas de precos_lote.
+  return {
+    where: { configLote_categoria: { idConfigLote, categoria } },
+    create: { idConfigLote, categoria, valor, ativo },
+    update: { valor, ativo },
+  };
+}
+
 export async function publishCatalogEvent(id: string, version: number, publishing: boolean) {
   validId(id);
   return prisma.$transaction(async tx => {
@@ -132,7 +141,7 @@ export async function publishCatalogEvent(id: string, version: number, publishin
             grupoCapacidade: config.capacidadeCompartilhada ? `catalogo-${id}` : null, capacidadeGrupo: config.capacidadeCompartilhada };
           await tx.configLote.upsert({ where: { id: lot.id }, create: { id: lot.id, ...data }, update: data });
           await tx.precoLote.updateMany({ where: { idConfigLote: lot.id }, data: { ativo: false } });
-          for (const price of lot.precos) await tx.precoLote.upsert({ where: { configLote_categoria: { idConfigLote: lot.id, categoria: price.categoria } }, create: { idConfigLote: lot.id, ...price }, update: price });
+          for (const price of lot.precos) await tx.precoLote.upsert(catalogPriceUpsert(lot.id, price));
           await tx.$executeRaw`INSERT INTO catalogo_lotes (id, evento_id) VALUES (${lot.id}, ${id}) ON CONFLICT (id) DO NOTHING`;
         }
       }
