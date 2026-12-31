@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { newCatalogConfig, newCatalogLot, resolveCatalogDistance, validateCatalogConfig, catalogQuotaAvailability, catalogLotName } from '../catalog/catalogRules.js'
+import { publicationState, newCatalogConfig, newCatalogLot, resolveCatalogDistance, validateCatalogConfig, catalogQuotaAvailability, catalogLotName } from '../catalog/catalogRules.js'
 
 test('exibição opcional preserva cadastros antigos e rejeita valores inválidos', () => {
   const config = ready()
@@ -10,6 +10,23 @@ test('exibição opcional preserva cadastros antigos e rejeita valores inválido
   for (const exibicao of [{ cupom: 'false' }, { desconhecido: true }, null, []]) {
     assert.throws(() => validateCatalogConfig({ ...config, exibicao }), /exibição/)
   }
+})
+
+test('agendamento permite início sem fim e fecha exatamente no horário configurado', () => {
+  const config = ready()
+  const start = Date.parse('2027-01-10T12:00:00.000Z')
+  assert.equal(publicationState(config, start), 'Publicada')
+  config.publicarEm = new Date(start).toISOString()
+  assert.equal(publicationState(config, start - 1), 'Agendada')
+  assert.equal(publicationState(config, start), 'Publicada')
+  config.encerrarEm = new Date(start + 60000).toISOString()
+  assert.equal(publicationState(config, start + 59999), 'Publicada')
+  assert.equal(publicationState(config, start + 60000), 'Encerrada')
+  assert.doesNotThrow(() => validateCatalogConfig(config, true))
+  config.encerrarEm = config.publicarEm
+  assert.throws(() => validateCatalogConfig(config), /posterior/)
+  config.publicarEm = 'horário inválido'
+  assert.throws(() => validateCatalogConfig(config), /Horário/)
 })
 
 function ready() {

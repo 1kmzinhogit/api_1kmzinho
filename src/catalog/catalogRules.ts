@@ -26,6 +26,8 @@ export const displayOptions = {
 } as const
 
 export type CatalogConfig = {
+  publicarEm?: string | null
+  encerrarEm?: string | null
   exibicao?: Partial<Record<keyof typeof displayOptions, boolean>>
   schemaVersion: 1; nome: string; slug: string; descricao: string; observacoes: string
   modoNumeroPeito?: 'INSCRICAO' | 'ENTREGA' | 'ESCOLHA'
@@ -41,6 +43,7 @@ export type CatalogConfig = {
 }
 export type CatalogEvent = {
   id: string; versao: number; config: CatalogConfig
+  situacao?: 'Agendada' | 'Encerrada' | 'Publicada'
   publicado: boolean; publicadoEm: string | null; atualizadoEm: string
 }
 export const CATEGORY_LABELS: Record<CatalogCategory, string> = {
@@ -85,8 +88,20 @@ function media(value: unknown): asserts value is CatalogMedia {
   check(text(value.nome, 200) && ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'].includes(String(value.mime)), 'Tipo de arquivo inválido.')
   check(number(value.bytes, 1, 5 * 1024 * 1024) && number(value.originalBytes, 1, 5 * 1024 * 1024), 'Tamanho de arquivo inválido.')
 }
+export function publicationState(config: CatalogConfig, now = Date.now()) {
+  if (config.publicarEm && now < Date.parse(config.publicarEm)) return 'Agendada'
+  if (config.encerrarEm && now >= Date.parse(config.encerrarEm)) return 'Encerrada'
+  return 'Publicada'
+}
+
 export function validateCatalogConfig(input: unknown, publishing = false): CatalogConfig {
   check(record(input) && input.schemaVersion === CATALOG_VERSION, 'Versão de cadastro inválida.')
+  for (const value of [input.publicarEm, input.encerrarEm]) {
+    check(value == null || (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T.*Z$/.test(value) && Number.isFinite(Date.parse(value))), 'Horário de publicação inválido.')
+  }
+  if (input.publicarEm && input.encerrarEm) {
+    check(Date.parse(String(input.publicarEm)) < Date.parse(String(input.encerrarEm)), 'O encerramento deve ser posterior à publicação.')
+  }
   if (input.exibicao !== undefined) {
     check(record(input.exibicao) && Object.entries(input.exibicao).every(([key, value]) =>
       Object.prototype.hasOwnProperty.call(displayOptions, key) && typeof value === 'boolean'), 'Revise as opções de exibição do card.')

@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { Prisma } from '@prisma/client';
 import { prisma } from '../config/db.js';
-import { validateCatalogConfig, resolveCatalogDistance, catalogLotName, catalogQuotaAvailability, type CatalogConfig, type CatalogLot, type CatalogMedia, type CatalogEvent, type CatalogCategory } from '../catalog/catalogRules.js';
+import { publicationState, validateCatalogConfig, resolveCatalogDistance, catalogLotName, catalogQuotaAvailability, type CatalogConfig, type CatalogLot, type CatalogMedia, type CatalogEvent, type CatalogCategory } from '../catalog/catalogRules.js';
 import { MAX_MEDIA_BYTES, optimizeCatalogImage } from './catalogMedia.js';
 import { confirmCatalogRemoval } from '../catalog/eventManagementRules.js';
 
@@ -14,6 +14,7 @@ const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 const LEGACY_NAMES = new Set(['km solidário', 'km solidario', 'desafio silvetes 2027']);
 function mapEvent(row: Row, publicView = false): CatalogEvent & { excluidoEm: string | null } {
   return { id: row.id, versao: publicView ? row.publicado_em!.getTime() : row.versao, config: publicView ? row.publicado! : row.rascunho,
+    situacao: row.publicado ? publicationState(row.publicado) : undefined,
     publicado: Boolean(row.publicado), publicadoEm: row.publicado_em?.toISOString() ?? null, atualizadoEm: row.atualizado_em.toISOString(), excluidoEm: row.excluido_em?.toISOString() ?? null };
 }
 function validId(id: string) { if (!UUID.test(id)) throw new CatalogError('Evento inválido.'); }
@@ -32,7 +33,7 @@ export async function listCatalogPublic(slug?: string) {
     const rows = slug
       ? await prisma.$queryRaw<Row[]>`SELECT * FROM catalogo_eventos WHERE publicado IS NOT NULL AND excluido_em IS NULL AND slug = ${slug}`
       : await prisma.$queryRaw<Row[]>`SELECT * FROM catalogo_eventos WHERE publicado IS NOT NULL AND excluido_em IS NULL ORDER BY publicado_em DESC`;
-    return rows.map(row => mapEvent(row, true));
+    return rows.filter(row => row.publicado && publicationState(row.publicado) === 'Publicada').map(row => mapEvent(row, true));
   } catch (error) {
     // An additive rollout must not break the existing static catalog before migration.
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2010' && error.meta?.code === '42P01') return [];
@@ -189,6 +190,9 @@ export async function loadCatalogLot(client: Client, lotId: string) {
     SELECT e.id, e.publicado FROM catalogo_eventos e JOIN catalogo_lotes l ON l.evento_id = e.id WHERE l.id = ${lotId} AND e.excluido_em IS NULL FOR SHARE OF e`;
   const config = rows[0]?.publicado;
   if (!config) throw new CatalogError('Esta corrida não está publicada ou o lote não existe.');
+  const state = publicationState(config);
+  if (state === 'Agendada') throw new CatalogError('As inscrições desta corrida ainda não abriram.', 409);
+  if (state === 'Encerrada') throw new CatalogError('As inscrições desta corrida já encerraram.', 409);
   for (const kit of config.kits) {
     const lot = kit.lotes.find(l => l.id === lotId);
     if (lot?.ativo) return { eventId: rows[0].id, config, kit, lot };
