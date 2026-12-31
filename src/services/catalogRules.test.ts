@@ -2,6 +2,16 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { newCatalogConfig, newCatalogLot, resolveCatalogDistance, validateCatalogConfig, catalogQuotaAvailability, catalogLotName } from '../catalog/catalogRules.js'
 
+test('exibição opcional preserva cadastros antigos e rejeita valores inválidos', () => {
+  const config = ready()
+  assert.deepEqual(validateCatalogConfig(config, true), config)
+  config.exibicao = { cupom: false, inscricao: true, distanciaTopo: false, vagas: false }
+  assert.deepEqual(validateCatalogConfig(config, true).exibicao, config.exibicao)
+  for (const exibicao of [{ cupom: 'false' }, { desconhecido: true }, null, []]) {
+    assert.throws(() => validateCatalogConfig({ ...config, exibicao }), /exibição/)
+  }
+})
+
 function ready() {
   const config = newCatalogConfig()
   Object.assign(config, { nome: 'Nova corrida teste', slug: 'nova-corrida-teste', descricao: 'Descrição', organizador: 'Equipe', local: 'Praça', data: '2027-03-10', hora: '07:00' })

@@ -13,7 +13,20 @@ export type CatalogKit = {
   id: string; nome: string; incluiCamisa: boolean; tamanhos: string[]
   cores: Array<{ nome: string; cor: string }>; taxaServico: number; lotes: CatalogLot[]
 }
+export const displayOptions = {
+  distanciaTopo: 'Distância no topo do card',
+  vagas: 'Quantidade de vagas disponíveis',
+  organizacao: 'Organizador e equipe da corrida',
+  compartilhar: 'Botão de compartilhar',
+  cupom: 'Campo de cupom de desconto',
+  equipe: 'Campo de equipe ou assessoria',
+  camisa: 'Aviso sobre inclusão de camisa',
+  numero: 'Aviso sobre número de peito',
+  inscricao: 'Usar “Inscrever-se” em vez de “Comprar Kit”',
+} as const
+
 export type CatalogConfig = {
+  exibicao?: Partial<Record<keyof typeof displayOptions, boolean>>
   schemaVersion: 1; nome: string; slug: string; descricao: string; observacoes: string
   modoNumeroPeito?: 'INSCRICAO' | 'ENTREGA' | 'ESCOLHA'
   modalidade: 'PRESENCIAL' | 'VIRTUAL'; organizador: string; equipe: string
@@ -74,6 +87,10 @@ function media(value: unknown): asserts value is CatalogMedia {
 }
 export function validateCatalogConfig(input: unknown, publishing = false): CatalogConfig {
   check(record(input) && input.schemaVersion === CATALOG_VERSION, 'Versão de cadastro inválida.')
+  if (input.exibicao !== undefined) {
+    check(record(input.exibicao) && Object.entries(input.exibicao).every(([key, value]) =>
+      Object.prototype.hasOwnProperty.call(displayOptions, key) && typeof value === 'boolean'), 'Revise as opções de exibição do card.')
+  }
   check(input.modoNumeroPeito === undefined || ['INSCRICAO', 'ENTREGA', 'ESCOLHA'].some(mode => mode === input.modoNumeroPeito), 'Opção de número de peito inválida.')
   for (const [key, max] of Object.entries({ nome: 160, slug: 180, descricao: 6000, observacoes: 2000, organizador: 160, equipe: 160, local: 400, data: 10, hora: 5 })) {
     check(text(input[key], max), `Campo ${key} inválido (máximo ${max} caracteres).`)
