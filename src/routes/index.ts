@@ -1,6 +1,6 @@
 import { ajustarEquipe, sugerirEquipes } from "../controllers/teamController.js";
 import { obterPedidoAdmin, excluirPedidoTesteAdmin, verificarPagamentoAdmin } from "../controllers/adminPedidoController.js";
-import { baixarKitAdmin, comprovanteKitAdmin, eventosEntregaKitAdmin, reiniciarEntregaTesteAdmin } from "../controllers/kitDeliveryController.js";
+import { salvarNumeroPeitoAdmin, baixarKitAdmin, comprovanteKitAdmin, eventosEntregaKitAdmin, reiniciarEntregaTesteAdmin } from "../controllers/kitDeliveryController.js";
 import { editarKitAdmin, repassarInscricaoAdmin } from '../controllers/orderManagementController.js';
 import { listarConfiguracaoEventos } from "../controllers/eventoAdminController.js";
 import { Router } from "express";
@@ -92,6 +92,7 @@ router.get('/admin/entrega-kits/eventos', eventosEntregaKitAdmin);
 router.post('/admin/entrega-kits/teste/reiniciar', reiniciarEntregaTesteAdmin);
 router.get("/admin/pedidos/:id", obterPedidoAdmin);
 router.post("/admin/pedidos/:id/verificar-pagamento", verificarPagamentoAdmin);
+router.patch("/admin/pedidos/:id/numero-peito", salvarNumeroPeitoAdmin);
 router.patch("/admin/pedidos/:id/kit", baixarKitAdmin);
 router.patch('/admin/pedidos/:id/dados-kit', editarKitAdmin);
 router.post('/admin/pedidos/:id/repasse', repassarInscricaoAdmin);

@@ -1,5 +1,5 @@
 import type { Request, Response } from 'express';
-import { confirmarEntregaKit, EntregaKitError, validarIdPedidoKit } from '../services/kitDeliveryService.js';
+import { salvarNumeroPeito, confirmarEntregaKit, EntregaKitError, validarIdPedidoKit } from '../services/kitDeliveryService.js';
 import { gerarComprovantePedidoAdmin } from '../services/paymentService.js';
 import { listarEventosDashboard } from '../services/adminDashboardService.js';
 import { EVENTO_TESTE_KITS, comprovanteParticipanteTesteKit, participanteTesteKit, participantesTesteKits, reiniciarTesteKits, informacoesTesteKits } from '../services/kitDeliveryTestService.js';
@@ -23,6 +23,16 @@ export async function reiniciarEntregaTesteAdmin(req: Request, res: Response) {
     if (error instanceof EntregaKitError) return res.status(error.status).json({ erro: error.message });
     console.error('Erro ao reiniciar teste de entrega:', error);
     return res.status(500).json({ erro: 'Não foi possível reiniciar o teste de entrega.' });
+  }
+}
+
+export async function salvarNumeroPeitoAdmin(req: Request, res: Response) {
+  try {
+    return res.json(await salvarNumeroPeito(String(req.params.id), req.body?.esperadoAtualizadoEm, req.body?.numeroPeito));
+  } catch (error) {
+    if (error instanceof EntregaKitError) return res.status(error.status).json({ erro: error.message });
+    console.error('Erro ao salvar número de peito:', error);
+    return res.status(500).json({ erro: 'Não foi possível salvar o número de peito.' });
   }
 }
 

@@ -495,6 +495,20 @@ const entregarComNumero = (numeroPeito: unknown) => fetch(`${origin}/admin/pedid
   method: 'PATCH', headers: headers(), body: JSON.stringify({ numeroPeito }),
 });
 
+test('salvar número exige versão e grava sem entregar o kit', async () => {
+  const update = mock.method(prisma.pedido, 'updateMany', async () => ({ count: 1 }));
+  const save = (esperadoAtualizadoEm?: string) => fetch(origin + '/admin/pedidos/' + id + '/numero-peito', {
+    method: 'PATCH', headers: headers(), body: JSON.stringify({ esperadoAtualizadoEm, numeroPeito: 42 }),
+  });
+  assert.equal((await save()).status, 400);
+  const version = new Date().toISOString();
+  const result = await save(version);
+  assert.equal(result.status, 200);
+  const { where, data } = update.mock.calls[0]!.arguments[0]!;
+  assert.deepEqual(where, { id, status: 'APROVADO', kitEntregueEm: null, modoNumeroPeito: 'ENTREGA', atualizadoEm: new Date(version) });
+  assert.deepEqual(data, { numeroPeito: 42, atualizadoEm: new Date((await result.json()).atualizadoEm) });
+});
+
 test('número de peito só é aceito e exigido em corrida configurada', async () => {
   const update = mock.method(prisma.pedido, 'updateMany', async () => ({ count: 1 }));
   assert.equal((await entregarComNumero(42)).status, 400);
@@ -588,6 +602,15 @@ test('dez inscrições de peito permitem busca por CPF, e-mail e nome e atribui�
   }
   assert.equal((await deliver(0)).status, 400);
   assert.equal((await deliver(0, 0)).status, 400);
+  const current = (await searchBy({ cpf: group[0]!.cpf }))[0];
+  const saved = await fetch(origin + '/admin/pedidos/' + current.id + '/numero-peito', {
+    method: 'PATCH', headers: headers(), body: JSON.stringify({ esperadoAtualizadoEm: current.atualizadoEm, numeroPeito: 501 }),
+  });
+  assert.equal(saved.status, 200);
+  const pending = (await searchBy({ cpf: group[0]!.cpf }))[0];
+  assert.equal(pending.numeroPeito, 501);
+  assert.equal(pending.kitEntregueEm, null);
+  assert.equal((await deliver(1, 501)).status, 409);
   assert.equal((await deliver(0, 501)).status, 200);
   assert.equal((await searchBy({ cpf: group[0]!.cpf }))[0].numeroPeito, 501);
   assert.equal((await deliver(1, 501)).status, 409);

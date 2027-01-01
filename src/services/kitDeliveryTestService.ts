@@ -162,28 +162,41 @@ export async function alterarParticipanteTesteKit(id: string, body: unknown, mod
   });
 }
 
+async function prepararKitTeste(tx: Client, id: string, esperadoAtualizadoEm: unknown, numeroPeito: unknown) {
+  const orders = await participantesAtuais(tx);
+  const order = orders.find(item => item.id === id);
+  if (!order) throw new EntregaKitError('Participante de teste não encontrado.', 404);
+  if (order.status !== 'APROVADO') throw new EntregaKitError('A entrega exige pagamento aprovado.', 409);
+  if (order.kitEntregueEm) throw new EntregaKitError('KIT JÁ ENTREGUE. Atualize a consulta para conferir a baixa.', 409);
+  if (esperadoAtualizadoEm !== order.atualizadoEm) throw new EntregaKitError('Dados ou titular alterados. Atualize a consulta antes de entregar o kit.', 409);
+  const atualizadoEm = new Date(Math.max(Date.now(), Date.parse(order.atualizadoEm) + 1));
+  if (order.numeroPeitoNaEntrega) {
+    if (typeof numeroPeito !== 'number' || !Number.isInteger(numeroPeito) || numeroPeito < 1 || numeroPeito > 2147483647) {
+      throw new EntregaKitError('Informe um número de peito inteiro e positivo.', 400);
+    }
+    if (orders.some(item => item.id !== id && item.numeroPeito === numeroPeito)) {
+      throw new EntregaKitError('Número de peito já utilizado. Escolha outro número.', 409);
+    }
+    await tx.$executeRaw`INSERT INTO atendimentos_kits_teste (id, dados, atualizado_em)
+      VALUES (${id}::uuid, jsonb_build_object('numeroPeito', ${numeroPeito}::integer), ${atualizadoEm})
+      ON CONFLICT (id) DO UPDATE SET dados = atendimentos_kits_teste.dados || EXCLUDED.dados,
+        atualizado_em = EXCLUDED.atualizado_em`;
+  } else if (numeroPeito !== undefined) {
+    throw new EntregaKitError('Esta inscrição já tem número de peito.', 400);
+  }
+  return { order, atualizadoEm };
+}
+
+export async function salvarNumeroPeitoTeste(id: string, versao: string, numeroPeito: number) {
+  return testeTransaction(async tx => {
+    const { atualizadoEm } = await prepararKitTeste(tx, id, versao, numeroPeito);
+    return { id, numeroPeito, atualizadoEm };
+  });
+}
+
 export async function confirmarEntregaTesteKit(id: string, esperadoAtualizadoEm?: unknown, operador?: OperadorKit | null, recebedorTerceiro?: RecebedorTerceiro | null, numeroPeito?: unknown) {
   return testeTransaction(async tx => {
-    const orders = await participantesAtuais(tx);
-    const order = orders.find(item => item.id === id);
-    if (!order) throw new EntregaKitError('Participante de teste não encontrado.', 404);
-    if (order.status !== 'APROVADO') throw new EntregaKitError('A entrega exige pagamento aprovado.', 409);
-    if (order.kitEntregueEm) throw new EntregaKitError('KIT JÁ ENTREGUE. Atualize a consulta para conferir a baixa.', 409);
-    if (esperadoAtualizadoEm !== order.atualizadoEm) throw new EntregaKitError('Dados ou titular alterados. Atualize a consulta antes de entregar o kit.', 409);
-    if (order.numeroPeitoNaEntrega) {
-      if (typeof numeroPeito !== 'number' || !Number.isInteger(numeroPeito) || numeroPeito < 1 || numeroPeito > 2147483647) {
-        throw new EntregaKitError('Informe um número de peito inteiro e positivo.', 400);
-      }
-      if (orders.some(item => item.numeroPeito === numeroPeito)) {
-        throw new EntregaKitError('Número de peito já utilizado. Escolha outro número.', 409);
-      }
-      await tx.$executeRaw`INSERT INTO atendimentos_kits_teste (id, dados, atualizado_em)
-        VALUES (${id}::uuid, jsonb_build_object('numeroPeito', ${numeroPeito}::integer), clock_timestamp())
-        ON CONFLICT (id) DO UPDATE SET dados = atendimentos_kits_teste.dados || EXCLUDED.dados,
-          atualizado_em = EXCLUDED.atualizado_em`;
-    } else if (numeroPeito !== undefined) {
-      throw new EntregaKitError('Esta inscrição já tem número de peito.', 400);
-    }
+    const { order } = await prepararKitTeste(tx, id, esperadoAtualizadoEm, numeroPeito);
     const kitEntregueEm = new Date();
     await tx.entregaKitTeste.create({ data: { id, kitEntregueEm } });
     await registrarAprovacaoKit(tx, id, kitEntregueEm, operador, order, recebedorTerceiro);
